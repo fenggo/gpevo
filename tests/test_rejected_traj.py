@@ -14,8 +14,8 @@ import pytest
 
 from gpevo.runtime import G, AttrDict, struct
 from gpevo.FunctionFolder.USPEX.src.WriteIndividualsTraj import (
-    append_rejected_traj, snapshot_pre_gulp, _REJECTED_FLAG,
-    _PRE_GULP_MOLCOOR, _PRE_GULP_LATTICE,
+    append_individuals_traj, append_rejected_traj, snapshot_pre_gulp,
+    _REJECTED_FLAG, _PRE_GULP_MOLCOOR, _PRE_GULP_LATTICE,
 )
 from gpevo.FunctionFolder.USPEX.src.residual_check import mark_fake_residual
 from gpevo.FunctionFolder.AbinitCode.readMOL import _check_molecules
@@ -270,3 +270,46 @@ def test_reading_snapshots_before_relaxation_overwrite(tmp_path, monkeypatch):
     # Reading() still applies the relaxed geometry to the individual.
     assert np.allclose(np.asarray(s.COORDINATES), damaged_coor)
     assert np.allclose(np.asarray(s.LATTICE), damaged_lat)
+
+
+# --------------------------------------------------------------------------
+# atom order must match Individuals.traj (bt22: two conventions clashed)
+# --------------------------------------------------------------------------
+
+def test_pre_gulp_frame_uses_atom_type_grouped_order(tmp_path):
+    _setup(tmp_path)                  # ORG.atomType = (6, 1) -> C, H
+    s = _structure()
+    s.typesAList = [1, 6, 1]          # molecule-sequential: H, C, H
+    molcoors = np.array([[2.0, 0.0, 0.0],
+                         [0.0, 0.0, 0.0],
+                         [3.0, 0.0, 0.0]], dtype=float)
+    _snapshot(s, molcoors)
+    s.COORDINATES = ([[0.0, 0.0, 0.0], [0.5, 0.0, 0.0],
+                      [0.6, 0.0, 0.0]])
+    assert append_rejected_traj(s, "molecule_damaged") is True
+
+    atoms = _frames(tmp_path / "results1" / "rejected.traj")[0]
+    assert atoms.info["geometry"] == "pre_gulp"
+    assert atoms.get_chemical_symbols() == ["C", "H", "H"]
+    # coordinates follow the same permutation as the symbols
+    assert np.allclose(atoms.get_positions(),
+                       [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]])
+
+
+def test_pre_gulp_order_matches_individuals_traj(tmp_path):
+    _setup(tmp_path)
+    s = _structure()
+    s.typesAList = [1, 6, 1]
+    _snapshot(s, np.array([[2.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+                           [3.0, 0.0, 0.0]]))
+    folder = str(tmp_path / "results1")
+    assert append_individuals_traj(folder, s, [6, 1], generation=1) is True
+
+    s.COORDINATES = ([[0.0, 0.0, 0.0], [0.5, 0.0, 0.0],
+                      [0.6, 0.0, 0.0]])
+    assert append_rejected_traj(s, "molecule_damaged") is True
+
+    ind = _frames(tmp_path / "results1" / "Individuals.traj")[0]
+    rej = _frames(tmp_path / "results1" / "rejected.traj")[0]
+    assert ind.get_chemical_symbols() == rej.get_chemical_symbols()
+    assert rej.info["geometry"] == "pre_gulp"

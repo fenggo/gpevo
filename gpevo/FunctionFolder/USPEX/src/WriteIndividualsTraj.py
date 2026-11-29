@@ -6,7 +6,9 @@ below).  ``resFolder/rejected.traj`` holds the geometries the EA throws away
 screen) -- for later force-field training; those frames carry provenance only
 and no single-point energy.  When a pre-GULP snapshot is available the frame
 stores the geometry *fed to* GULP rather than the (possibly damaged) relaxed
-one; ``atoms.info['geometry']`` records which of the two it is.
+one; ``atoms.info['geometry']`` records which of the two it is.  Both
+trajectories use the same atom-type-grouped atom order (INPUT ``atomType``),
+so frame *i* of each can be indexed atom by atom.
 
 ``gatheredPOSCARS`` (and ``Individuals``) are plain text, so reading a run back
 for analysis needs a parser.  ``Individuals.traj`` is the ASE-readable twin of
@@ -218,27 +220,35 @@ def snapshot_pre_gulp(s):
         pass
 
 
-def _atoms_pre_gulp(s):
+def _atoms_pre_gulp(s, atom_type):
     """ASE Atoms of the snapshot geometry fed to GULP, or None if unusable.
 
-    positions are the Cartesian ``MOLCOORS`` in molecule-sequential order;
-    ``typesAList`` holds the matching atomic numbers in that same order
-    (Write_GULP_MOL.py:41-49 reads them side by side).
+    ``MOLCOORS`` and ``typesAList`` are molecule-sequential (Write_GULP_MOL),
+    but ``Individuals.traj`` is written in atom-type-grouped order
+    (``_atoms``/``_symbols``, INPUT ``atomType``).  Reorder both here so the
+    two trajectories share one atom indexing convention -- otherwise a
+    trainer reading frame *i* of each file pairs the wrong atoms.
     """
     mol_coor = getattr(s, _PRE_GULP_MOLCOOR, None)
     lattice = getattr(s, _PRE_GULP_LATTICE, None)
-    if mol_coor is None or lattice is None:
+    types = getattr(s, "typesAList", None)
+    if mol_coor is None or lattice is None or types is None:
         return None
     from ase import Atoms
 
     mol_coor = np.asarray(mol_coor, dtype=float).reshape(-1, 3)
     lattice = np.asarray(lattice, dtype=float).reshape(3, 3)
-    types = getattr(s, "typesAList", None)
-    if types is None:
+    types = [int(z) for z in np.asarray(types, dtype=float).reshape(-1)]
+    if not types or len(types) != len(mol_coor):
         return None
-    symbols = [_symbol(int(z)) for z in np.asarray(types, dtype=float).reshape(-1)]
-    if not symbols or len(symbols) != len(mol_coor):
+    # Same grouping as readMOL.py:64-72, applied to Cartesian coordinates.
+    order = []
+    for z in atom_type:
+        order.extend(i for i, t in enumerate(types) if t == int(z))
+    if len(order) != len(types):        # typesAList value outside atomType
         return None
+    symbols = [_symbol(types[i]) for i in order]
+    mol_coor = mol_coor[order]
     if not np.all(np.isfinite(lattice)) or not np.all(np.isfinite(mol_coor)):
         return None
     return Atoms(symbols=symbols, positions=mol_coor, cell=lattice, pbc=True)
@@ -280,7 +290,7 @@ def append_rejected_traj(s, reason, generation=0):
     path = os.path.join(res_folder, "rejected.traj")
     geometry = "post_gulp"
     try:
-        atoms = _atoms_pre_gulp(s)
+        atoms = _atoms_pre_gulp(s, atom_type)
         if atoms is not None:
             geometry = "pre_gulp"
         else:
