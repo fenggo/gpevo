@@ -1,8 +1,8 @@
 """Python equivalent of readMOL.m.
 
-Two entry codes are used by the 310 flow: ``code == 3`` after reading a
-finished GULP relaxation, and ``code == 0`` from ``pick_Seeds`` when building
-an individual out of a seed POSCAR.
+Two entry paths are used by the 310 flow: ``code in (3, 4)`` after reading a
+finished GULP/LAMMPS relaxation, and the ``else`` branch from ``pick_Seeds``
+when building an individual out of a seed POSCAR.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def readMOL(ind_no, code):
     ORG = G["ORG_STRUC"]
     s = G["POP_STRUC"].POPULATION[ind_no]
 
-    if code == 3:
+    if code in (3, 4):
         coords = np.asarray(s.COORDINATES, dtype=float)
         lat = np.asarray(s.LATTICE, dtype=float).reshape(3, 3)
         mtype_list = s.MtypeLIST

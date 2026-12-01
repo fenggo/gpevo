@@ -11,13 +11,13 @@ atom_style      charge  # Define what style of atoms to use in a simulation. htt
 
 read_data coo                        # from where coordinates are read                                     
                                        
-pair_style     reaxff control nn yes checkqeq yes
-pair_coeff     * * ffield C H N O
+pair_style     reaxff NULL checkqeq yes
+pair_coeff     * * ffield C O N H
 
 mass 1 12.0107
-mass 2 1.0080
+mass 2 15.9990
 mass 3 14.0000
-mass 4 15.9990
+mass 4 1.0080
 
 neigh_modify 	every 1 delay 0 check yes   # When the neighbours list will be updated http://lammps.sandia.gov/doc/neigh_modify.html
 

@@ -7,6 +7,7 @@ import numpy as np
 from gpevo.runtime import G, isempty
 from gpevo.FunctionFolder.AbinitCode.Read_AbinitCode import Read_AbinitCode
 from gpevo.FunctionFolder.AbinitCode.Read_GULP_Structure import Read_GULP_Structure
+from gpevo.FunctionFolder.AbinitCode.Read_LAMMPS_Structure import Read_LAMMPS_Structure
 from gpevo.FunctionFolder.AbinitCode.readMOL import readMOL
 from gpevo.FunctionFolder.sys.distanceCheck import distanceCheck
 from gpevo.FunctionFolder.USPEX.src.WriteIndividualsTraj import snapshot_pre_gulp
@@ -49,7 +50,10 @@ def Reading(code, ind_no, indic):
             # A rejection later in this call stack can then store the pre-GULP
             # geometry in rejected.traj instead of the damaged one.
             snapshot_pre_gulp(s)
-            coords, lattice = Read_GULP_Structure()
+            if int(code) == 4:
+                coords, lattice = Read_LAMMPS_Structure()
+            else:
+                coords, lattice = Read_GULP_Structure()
             s.COORDINATES = coords
             s.LATTICE = lattice
             energy = Read_AbinitCode(code, 1)

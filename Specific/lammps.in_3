@@ -2,17 +2,17 @@
 # Simple cell relaxation CUBIC CELL
 ##########################################################
 
-units           metal
+units           real
 newton          on
 dimension       3
 boundary        p p p       # periodic boundary conditions (f ? aperiodic/ p - periodic)
-atom_style      atomic      # Define what style of atoms to use in a simulation. http://lammps.sandia.gov/doc/atom_style.html
+atom_style      charge      # ReaxFF needs per-atom charges
 
 
 read_data coo               # from where coordinates are read                                     
                                        
-pair_style      mlip load_from=pot.almtp
-pair_coeff      * *  # C O N H
+pair_style      reaxff NULL checkqeq yes
+pair_coeff      * * ffield C O N H
 
 mass 1 12.0107
 mass 2 15.9990
@@ -26,7 +26,7 @@ compute 	_rg all gyration                # All atoms will be involved in the sim
 
 
 fix   1 all npt temp 10 10 1 iso 0.0 0.0 10         # Cell relaxation, !!!!!!!USPEX use this to  
-#fix   rex all qeq/reaxff 1 0.0 10.0 1.0e-6 reaxff
+fix   rex all qeq/reaxff 1 0.0 10.0 1.0e-6 reaxff
 
 dump 		1 all xyz 50 out.xyz                    # Record animation every 50 steps  
 
