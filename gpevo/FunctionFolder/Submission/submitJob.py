@@ -54,9 +54,10 @@ def _code_exec_line(ORG, code, step):
                 f"--res-folder={getattr(ORG, 'resFolder', '') or ''}")
     cmd = ORG.commandExecutable[step - 1] if len(ORG.commandExecutable) >= step else ""
     cmd = str(cmd or "")
+    # code 3 (GULP) deliberately falls through to INPUT.txt's commandExecutable
+    # so `mpirun ... gulp` and any preprocessing step are preserved on schedulers.
     mapping = {
         1: "mpirun.lsf vasp-vdw",
-        3: "gulp < input > output",
         4: "mpirun.lsf lammps < lammps.in > lammps.out",
         9: "mpirun.lsf aims.x > FHI_output",
         11: "RunCASTEP.sh -np 8 cstp >> log",
