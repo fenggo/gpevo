@@ -78,6 +78,13 @@ def _frames(path):
     return list(read(str(path), index=":"))
 
 
+def _csv_rows(path):
+    import csv
+
+    with open(str(path), newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
 # --------------------------------------------------------------------------
 # helper
 # --------------------------------------------------------------------------
@@ -313,3 +320,126 @@ def test_pre_gulp_order_matches_individuals_traj(tmp_path):
     rej = _frames(tmp_path / "results1" / "rejected.traj")[0]
     assert ind.get_chemical_symbols() == rej.get_chemical_symbols()
     assert rej.info["geometry"] == "pre_gulp"
+
+
+# --------------------------------------------------------------------------
+# rejected.csv — one row per frame, for selecting training data
+# --------------------------------------------------------------------------
+
+def test_csv_written_alongside_frame(tmp_path):
+    _setup(tmp_path)
+    s = _structure()
+    assert append_rejected_traj(s, "fake_residual", generation=3) is True
+
+    path = tmp_path / "results1" / "rejected.csv"
+    assert path.is_file()
+    rows = _csv_rows(path)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["generation"] == "3"
+    assert row["Number"] == "42"
+    assert row["reason"] == "fake_residual"
+    assert row["geometry"] == "post_gulp"
+    assert row["gulp_enthalpy"] == "-100.0"
+    assert row["energy_gp"] == ""
+    assert row["residual"] == "12657.0"
+    assert row["moleculeCheck"] == ""
+    # the fake-residual path never ran the molecule checks
+    assert row["decompose"] == ""
+    assert row["intermolecular_distance"] == ""
+    assert row["bond_increase"] == ""
+
+
+def test_csv_records_energy_residual_and_flags(tmp_path):
+    _setup(tmp_path)
+    s = _structure(residual=3.5)
+    s.Enthalpies = [-202.3, -201.9, 100000.0]   # failure sentinel last
+    s.energy_gp = -203.1
+    s.moleculeCheck = "MOLECULE FORM is not kept (intramolecular bond increase)"
+    assert append_rejected_traj(
+        s, "molecule_damaged", generation=5,
+        flags={"decompose": False, "intermolecular_distance": False,
+               "bond_increase": True}) is True
+
+    row = _csv_rows(tmp_path / "results1" / "rejected.csv")[0]
+    assert float(row["gulp_enthalpy"]) == pytest.approx(-201.9)
+    assert float(row["energy_gp"]) == pytest.approx(-203.1)
+    assert float(row["residual"]) == pytest.approx(3.5)
+    assert row["decompose"] == "0"
+    assert row["intermolecular_distance"] == "0"
+    assert row["bond_increase"] == "1"
+    assert "intramolecular bond increase" in row["moleculeCheck"]
+
+
+def test_csv_quotes_moleculecheck_and_all_flags(tmp_path):
+    _setup(tmp_path)
+    s = _structure()
+    s.moleculeCheck = "MOLECULE FORM is not kept, (bond increase)"
+    append_rejected_traj(
+        s, "molecule_damaged",
+        flags={"decompose": True, "intermolecular_distance": True,
+               "bond_increase": True})
+    row = _csv_rows(tmp_path / "results1" / "rejected.csv")[0]
+    assert row["decompose"] == "1"
+    assert row["intermolecular_distance"] == "1"
+    assert row["bond_increase"] == "1"
+    assert row["moleculeCheck"] == "MOLECULE FORM is not kept, (bond increase)"
+
+
+def test_csv_no_real_enthalpy_is_blank(tmp_path):
+    _setup(tmp_path)
+    s = _structure()
+    s.Enthalpies = [100000.0, 100000.0]
+    append_rejected_traj(s, "fake_residual")
+    row = _csv_rows(tmp_path / "results1" / "rejected.csv")[0]
+    assert row["gulp_enthalpy"] == ""
+
+
+def test_csv_rows_match_frames(tmp_path):
+    _setup(tmp_path)
+    s1, s2 = _structure(), _structure()
+    s2.Number = 43
+    assert append_rejected_traj(s1, "fake_residual") is True
+    assert append_rejected_traj(
+        s2, "molecule_damaged", flags={"bond_increase": True}) is True
+
+    rows = _csv_rows(tmp_path / "results1" / "rejected.csv")
+    frames = _frames(tmp_path / "results1" / "rejected.traj")
+    assert len(rows) == len(frames) == 2
+    assert [r["reason"] for r in rows] == ["fake_residual", "molecule_damaged"]
+    assert [f.info["Number"] for f in frames] == [42, 43]
+    assert [int(r["Number"]) for r in rows] == [42, 43]
+
+
+def test_check_molecules_writes_damage_flags(tmp_path):
+    _setup(tmp_path)
+    s = _structure()
+    damaged = np.array([[0.0, 0.0, 0.0], [0.5, 0.0, 0.0],
+                        [0.6, 0.0, 0.0]])
+    mol = AttrDict()
+    mol.MOLCOORS = damaged
+    mol.ZMATRIX = np.zeros((3, 1))
+    s.MOLECULES = [mol]
+    s.MtypeLIST = [1]
+    s.COORDINATES = (damaged / 20.0).tolist()
+    _check_molecules(s, label="42")
+
+    row = _csv_rows(tmp_path / "results1" / "rejected.csv")[0]
+    assert row["reason"] == "molecule_damaged"
+    assert row["bond_increase"] == "1"
+    assert "intramolecular bond increase" in row["moleculeCheck"]
+
+
+def test_check_molecules_records_decompose_flag(tmp_path):
+    _setup(tmp_path)
+    s = _structure()
+    mol = AttrDict()
+    mol.MOLCOORS = np.array([[0.0, 0.0, 0.0], [1.09, 0.0, 0.0],
+                             [-1.09, 0.0, 0.0]])
+    mol.ZMATRIX = np.array([[0.0], [1.0], [0.0]])   # deviates from std zeros
+    s.MOLECULES = [mol]
+    s.MtypeLIST = [1]
+    _check_molecules(s, label="42")
+
+    row = _csv_rows(tmp_path / "results1" / "rejected.csv")[0]
+    assert row["decompose"] == "1"

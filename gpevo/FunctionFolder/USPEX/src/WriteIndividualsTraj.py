@@ -8,7 +8,10 @@ and no single-point energy.  When a pre-GULP snapshot is available the frame
 stores the geometry *fed to* GULP rather than the (possibly damaged) relaxed
 one; ``atoms.info['geometry']`` records which of the two it is.  Both
 trajectories use the same atom-type-grouped atom order (INPUT ``atomType``),
-so frame *i* of each can be indexed atom by atom.
+so frame *i* of each can be indexed atom by atom.  A ``rejected.csv`` twin is
+appended at the same moment: data row *i* (after the header) describes frame
+*i*, carrying the energy, GP residual and the individual damage checks so a
+trainer can select frames without parsing the binary trajectory.
 
 ``gatheredPOSCARS`` (and ``Individuals``) are plain text, so reading a run back
 for analysis needs a parser.  ``Individuals.traj`` is the ASE-readable twin of
@@ -190,6 +193,56 @@ def append_individuals_traj(res_folder, s, atom_type, generation=0):
 # single-point energy (it is a failure marker, not a physical label).
 _REJECTED_FLAG = "rejectedTrajSaved"
 
+# rejected.traj's text twin.  One row per frame, appended only after the frame
+# was written, so data row i (after the header) describes images[i].  Kept as
+# a separate file so a trainer can filter by energy / residual / damage reason
+# without loading the trajectory.
+_REJECTED_CSV = "rejected.csv"
+_REJECTED_CSV_HEADER = (
+    "generation", "Number", "reason", "geometry",
+    "gulp_enthalpy", "energy_gp", "residual",
+    "decompose", "intermolecular_distance", "bond_increase",
+    "moleculeCheck",
+)
+_REJECT_FLAGS = ("decompose", "intermolecular_distance", "bond_increase")
+_ENERGY_SENTINEL = 99999.0
+
+
+def _gulp_enthalpy(s):
+    """Last finite enthalpy that is not the 100000 failure sentinel.
+
+    Both rejection paths overwrite ``Enthalpies[-1]`` with 100000, but the GULP
+    relaxation energy was written to ``Enthalpies[step-1]`` (Reading.py:62-67)
+    and is still in the array.  None when no real energy was ever stored.
+    """
+    try:
+        values = np.asarray(s.Enthalpies, dtype=float).reshape(-1)
+    except Exception:
+        return None
+    for value in values[::-1]:
+        if math.isfinite(value) and value < _ENERGY_SENTINEL:
+            return float(value)
+    return None
+
+
+def _append_rejected_csv(path, row):
+    """Append one row aligned with ``_REJECTED_CSV_HEADER``; never raises."""
+    try:
+        import csv
+
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        write_header = not os.path.isfile(path) or os.path.getsize(path) == 0
+        with open(path, "a", newline="") as fh:
+            writer = csv.writer(fh)
+            if write_header:
+                writer.writerow(_REJECTED_CSV_HEADER)
+            writer.writerow(row)
+        return True
+    except Exception as exc:
+        console_print(f"  Warning: cannot append to {os.path.basename(path)}: {exc}")
+        return False
+
+
 # Pre-GULP geometry snapshot.  ``Write_GULP_MOL`` builds GULP's ``input`` from
 # ``MOLECULES[].MOLCOORS`` (Cartesian, molecule-sequential), not from
 # ``s.COORDINATES`` -- the latter is stale for mutated offspring, which only
@@ -254,7 +307,7 @@ def _atoms_pre_gulp(s, atom_type):
     return Atoms(symbols=symbols, positions=mol_coor, cell=lattice, pbc=True)
 
 
-def append_rejected_traj(s, reason, generation=0):
+def append_rejected_traj(s, reason, generation=0, flags=None):
     """Append one rejected structure to ``resFolder/rejected.traj``.
 
     Called from both rejection paths -- ``readMOL._check_molecules`` (damaged
@@ -268,9 +321,15 @@ def append_rejected_traj(s, reason, generation=0):
         reason:     short provenance string, e.g. ``"molecule_damaged"`` or
                     ``"fake_residual"``.
         generation: generation number, stored in ``atoms.info``.
+        flags:      optional per-check booleans from
+                    ``readMOL._check_molecules`` (decompose /
+                    intermolecular_distance / bond_increase), recorded as 0/1
+                    columns in ``rejected.csv``.  Checks that were never run
+                    (e.g. the fake-residual path) are left blank.
 
     Returns True when a frame was written.  Like the other traj helper this
-    never raises: a bad geometry or an unwritable file only warns.
+    never raises: a bad geometry or an unwritable file only warns.  A
+    ``rejected.csv`` row is appended alongside the frame.
     """
     if getattr(s, _REJECTED_FLAG, False):
         return False
@@ -336,4 +395,28 @@ def append_rejected_traj(s, reason, generation=0):
         console_print(f"  Warning: cannot append to rejected.traj: {exc}")
         return False
     setattr(s, _REJECTED_FLAG, True)
+
+    gulp_e = _gulp_enthalpy(s)
+    energy_gp = _num(getattr(s, "energy_gp", None))
+    flags = flags if isinstance(flags, dict) else {}
+    flag_cells = []
+    for name in _REJECT_FLAGS:
+        if name not in flags:
+            flag_cells.append("")            # check was not run for this frame
+        else:
+            flag_cells.append(1 if flags[name] else 0)
+    row = [
+        info["generation"],
+        info.get("Number", ""),
+        info["reason"],
+        geometry,
+        "" if gulp_e is None else gulp_e,
+        "" if energy_gp is None else energy_gp,
+        info.get("residual", info.get("distance", "")),
+        *flag_cells,
+        info.get("moleculeCheck", ""),
+    ]
+    if not _append_rejected_csv(os.path.join(res_folder, _REJECTED_CSV), row):
+        console_print("  Warning: rejected.csv row missing; its row numbers "
+                      "may no longer match rejected.traj frames")
     return True

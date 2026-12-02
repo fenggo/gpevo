@@ -197,7 +197,17 @@ def _check_molecules(s, maxdist=0.6, label=""):
 
                 append_rejected_traj(
                     s, "molecule_damaged",
-                    generation=getattr(G.get("POP_STRUC"), "generation", 0))
+                    generation=getattr(G.get("POP_STRUC"), "generation", 0),
+                    # Per-check reasons for rejected.csv.  decompose and
+                    # bond_increase belong to the molecule that triggered the
+                    # rejection (the loop breaks below); the intermolecular
+                    # distance check is global.  Without these all three
+                    # failures collapse into "MOLECULE FORM is not kept".
+                    flags={
+                        "decompose": bool(decompose),
+                        "intermolecular_distance": poly == 0,
+                        "bond_increase": bool(bond_increase),
+                    })
             except Exception:
                 pass
             break
