@@ -67,6 +67,8 @@ def _build_parser():
                       help="L-BFGS learning rate (gpytorch)")
     p_gp.add_argument("--res-folder", dest="res_folder", default="",
                       help="run's results<N> directory for gpcsp.log")
+    p_gp.add_argument("--code", type=int, default=3,
+                      help="abinitioCode of this step: 3=GULP, 4=LAMMPS")
     return parser
 
 
@@ -79,7 +81,8 @@ def main(argv=None):
        dat=args.data, ref=args.ref, id_=args.id, k=args.k,
        mode=args.mode, optype=args.optype,
        backend=args.backend, training_iter=args.training_iter,
-       learning_rate=args.learning_rate, log_dir=args.res_folder or None)
+       learning_rate=args.learning_rate, log_dir=args.res_folder or None,
+       code=args.code)
 
 
 if __name__ == "__main__":

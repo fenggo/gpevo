@@ -168,6 +168,83 @@ def get_hbond_feature(atoms,n=1,elements='H core C core O core'):
     return e
 
 
+def _lammps_feature_input(inp='input', out='inp-feature', ffield='ffield'):
+    """Derive a LAMMPS input that also prints ReaxFF energy components.
+
+    The GP step's ``input`` already contains the coo geometry and one ReaxFF
+    pair_coeff.  Insert ``compute reax``/variables and a thermo_style listing
+    them so get_reaxff_energies() can read the same 14 components GULP's
+    get_reax_energy() returns.
+    """
+    with open(inp) as fh:
+        lines = fh.readlines()
+    thermo = ('thermo_style custom step temp epair etotal press vol '
+              'v_eb v_ea v_elp v_ev v_epen v_ecoa v_ehb v_et v_eco v_ew v_ep\n')
+    names = ['eb', 'ea', 'elp', 'emol', 'ev', 'epen', 'ecoa', 'ehb',
+             'et', 'eco', 'ew', 'ep', 'efi', 'eqeq']
+    out_lines, injected = [], False
+    for line in lines:
+        if 'thermo_style' in line:
+            continue
+        if line.strip().startswith('pair_coeff') and not injected:
+            parts = line.split()
+            if len(parts) >= 4:
+                parts[3] = ffield
+                line = ' '.join(parts) + '\n'
+            out_lines.append(line)
+            out_lines.append('\ncompute reax all pair reaxff\n')
+            for i, name in enumerate(names, 1):
+                out_lines.append(f'variable {name} equal c_reax[{i}]\n')
+            out_lines.append(thermo)
+            injected = True
+            continue
+        out_lines.append(line)
+    if not injected:
+        raise RuntimeError(f'no pair_coeff line in {inp}')
+    with open(out, 'w') as fh:
+        fh.writelines(out_lines)
+    return out
+
+
+def _lmp_executable():
+    """Locate lmp_mpi: explicit env var, then PATH, then local build tree."""
+    import shutil
+
+    exe = os.environ.get('LMP_MPI')
+    if exe:
+        return exe
+    found = shutil.which('lmp_mpi')
+    if found:
+        return found
+    for candidate in ('/home/feng/mathlib/lammps-22Jul2025/src/lmp_mpi',):
+        if os.path.exists(candidate):
+            return candidate
+    return 'lmp_mpi'
+
+
+def get_lammps_energies(n=1, inp='input', ffield='ffield', log='out-feature'):
+    """Run LAMMPS and return the 14 ReaxFF energy components (eV)."""
+    from irff.md.lammps import get_reaxff_energies
+
+    _lammps_feature_input(inp, 'inp-feature', ffield)
+    lmp = _lmp_executable()
+    if n == 1:
+        subprocess.call(f'{lmp} < inp-feature > {log}', shell=True)
+    else:
+        subprocess.call(f'mpirun -n {n} {lmp} < inp-feature > {log}',
+                        shell=True)
+    return get_reaxff_energies(log)
+
+
+def get_lammps_hbond_feature(n=1, target='cho'):
+    """Isolate one C-H-X hydrogen-bond type via a Dehb-zeroed ffield."""
+    from gpevo.uspexkit.utils import generate_hbond_ffield
+
+    ffield = generate_hbond_ffield(target)
+    return get_lammps_energies(n=n, ffield=ffield,
+                              log=f'out-hbond-{target}')
+
+
 def get_nmol(atoms):
     '''返回晶胞内分子数，检测方式与 fixbroken 一致 (相同 rcut)。'''
     if not exists("molecule.pkl"):
@@ -183,23 +260,32 @@ def get_nmol(atoms):
 
 
 def gp(tolerance=0.005,step=1000,n=1,b=1.5,u=0.04,f=1,dat='data',dft=0,den=1.82,pop=100,ref='results1',id_=None,k=1,mode='ei',optype=11,
-       backend="gpytorch",training_iter=200,learning_rate=0.1,log_dir=None):
+       backend="gpytorch",training_iter=200,learning_rate=0.1,log_dir=None,code=3):
     ''' Gaussian Process '''
-    write_input(inp='inp-grad',keyword='grad conv qiterative verb')
-    run_gulp(n=n,inp='inp-grad')
-    e = get_reax_energy(fo='output')
-    write_output(e=e[0])
+    if int(code) == 4:
+        # LAMMPS path: the GP step's `input` is already the LAMMPS input
+        # (copied from lammps.in_<step>), with `coo` holding the geometry.
+        atoms = read('coo', format='lammps-data', atom_style='charge')
+        e = get_lammps_energies(n=n, ffield='ffield', log='out-feature')
+        e_cho = get_lammps_hbond_feature(n=n, target='cho')
+        e_chn = get_lammps_hbond_feature(n=n, target='chn')
+        e_chc = get_lammps_hbond_feature(n=n, target='chc')
+    else:
+        write_input(inp='inp-grad',keyword='grad conv qiterative verb')
+        run_gulp(n=n,inp='inp-grad')
+        e = get_reax_energy(fo='output')
+        write_output(e=e[0])
 
-    atoms  = read('gulp.cif')
-    # atoms  = opt(atoms=atoms,step=step,l=1,t=0.000001,n=ncpu, lib='reaxff_nn')
+        atoms  = read('gulp.cif')
+        # atoms  = opt(atoms=atoms,step=step,l=1,t=0.000001,n=ncpu, lib='reaxff_nn')
+        e_cho = get_hbond_feature(atoms,n=n,elements='H core C core O core')
+        e_chn = get_hbond_feature(atoms,n=n,elements='H core C core N core')
+        e_chc = get_hbond_feature(atoms,n=n,elements='H core C core C core')
+
     masses = np.sum(atoms.get_masses())
     volume = atoms.get_volume()
     density = masses/volume/0.602214129
     atoms.calc = SinglePointCalculator(atoms,energy=e[0])
-
-    e_cho = get_hbond_feature(atoms,n=n,elements='H core C core O core')
-    e_chn = get_hbond_feature(atoms,n=n,elements='H core C core N core')
-    e_chc = get_hbond_feature(atoms,n=n,elements='H core C core C core')
 
     if f==1:
        feature = np.array([e[0],e[1],e[5],e[8],e[10],e_cho[11],e_chn[11],e_chc[11],e[12],density])

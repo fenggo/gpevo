@@ -143,6 +143,57 @@ def generate_hbond_lib(elements, src='reaxff_nn.lib', dst=None,
                 f.write(line)
     return dst
 
+def generate_hbond_ffield(target, src='ffield', dst=None):
+    """LAMMPS counterpart of generate_hbond_lib: zero out the Dehb of every
+    hydrogen-bond term except the requested C-H-X type.
+
+    A ReaxFF ffield hbond line reads ``i j k rohb Dehb hb1 hb2`` (j=2 is H,
+    atom types 1=C, 2=H, 3=N, 4=O).  ``cho``/``chn``/``chc`` keep the
+    (i,k) pairs of C-H-O / C-H-N / C-H-C respectively; all other Dehb are
+    set to 0 so the computed ehb isolates that one hydrogen-bond kind.
+    """
+    pairs = {'cho': {(1, 4), (4, 1)},
+             'chn': {(1, 3), (3, 1)},
+             'chc': {(1, 1)}}
+    if target not in pairs:
+        raise ValueError(f"unknown hbond target {target!r}; use cho/chn/chc")
+    if dst is None:
+        dst = f'ffield_{target}'
+    if exists(dst):
+        return dst
+
+    with open(src) as fh:
+        lines = fh.readlines()
+    in_hbond, kept = False, 0
+    out = []
+    for line in lines:
+        if 'Nr of Hbonds' in line:
+            in_hbond = True
+            out.append(line)
+            continue
+        if in_hbond:
+            parts = line.split()
+            if len(parts) >= 7 and parts[0].isdigit() and parts[2].isdigit():
+                i, k = int(parts[0]), int(parts[2])
+                if (i, k) in pairs[target]:
+                    kept += 1
+                else:
+                    m = re.match(r'^(\s*\d+\s+\d+\s+\d+\s+[\d.+-]+\s+)([\d.+-]+)',
+                                 line)
+                    if m:
+                        token = m.group(2)
+                        line = (line[:m.start(2)]
+                                + f'{0.0:>{len(token)}.4f}'
+                                + line[m.end(2):])
+            else:
+                in_hbond = False
+        out.append(line)
+    with open(dst, 'w') as fh:
+        fh.writelines(out)
+    if not kept:
+        print(f'Warning: no hbond term matched target {target} in {src}')
+    return dst
+
 def run_gulp(atoms=None,n=1,inp=None,step=200,l=1,p=0,T=300,t=0.0001,lib='reaxff_nn'):
     if inp is not None:
        if n==1:

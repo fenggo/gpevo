@@ -300,6 +300,7 @@ def run_gp(ORG, cwd=None, id_=None):
         return None
     kwargs = {
         "n": _ncpu(ORG),
+        "code": int((getattr(ORG, "abinitioCode", None) or [3])[-1]),
         "dat": str(getattr(ORG, "gpData", "data") or "data"),
         "den": float(getattr(ORG, "gpDen", 0.0) or 0.0),
         "f": gp_feature(ORG),

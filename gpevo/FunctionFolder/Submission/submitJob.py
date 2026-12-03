@@ -51,7 +51,8 @@ def _code_exec_line(ORG, code, step):
                 f"--backend={getattr(ORG, 'gpBackend', 'gpytorch')} "
                 f"--iter={getattr(ORG, 'gpTrainingIter', 200)} "
                 f"--lr={getattr(ORG, 'gpLr', 0.1)} "
-                f"--res-folder={getattr(ORG, 'resFolder', '') or ''}")
+                f"--res-folder={getattr(ORG, 'resFolder', '') or ''} "
+                f"--code={int((getattr(ORG, 'abinitioCode', None) or [3])[-1])}")
     cmd = ORG.commandExecutable[step - 1] if len(ORG.commandExecutable) >= step else ""
     cmd = str(cmd or "")
     # codes 3 (GULP) and 4 (LAMMPS) deliberately fall through to INPUT.txt's

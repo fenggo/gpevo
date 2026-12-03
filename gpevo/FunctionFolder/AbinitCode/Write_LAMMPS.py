@@ -51,6 +51,17 @@ def Write_LAMMPS(ind_no):
     lines.append(f"0.0 {lat[2, 2] + 1e-5:6.7f} zlo zhi")
     lines.append(f"{lat[1, 0]:6.7f} {lat[2, 0]:6.7f} "
                  f"{lat[2, 1]:6.7f} xy xz yz")
+
+    # Masses let LAMMPS (and ASE, which the GP feature step uses to read coo)
+    # map atom types to elements.  Without them ASE assumes every atom is H,
+    # which corrupts the density feature.
+    atom_types = [int(z) for z in getattr(ORG, "atomType", [])]
+    if len(atom_types) == len(num_ions):
+        from ase.data import atomic_masses
+
+        lines += ["", "Masses", ""]
+        for atom_type, z in enumerate(atom_types, 1):
+            lines.append(f"{atom_type} {atomic_masses[z]:.4f}")
     lines += ["", "Atoms", ""]
     idx = 0
     for atom_type, n in enumerate(num_ions, 1):
