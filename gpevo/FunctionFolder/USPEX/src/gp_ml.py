@@ -398,14 +398,15 @@ def _persisted_feature(s):
 
 
 def _sync_gp_dict(s, result=None, residual=None):
-    """Push a re-prediction onto ``s.gp`` as well as the flat fields.
+    """Reconcile ``s.gp`` with the structure's current GP scalars.
 
-    OUTPUT.txt, gp_plot and Individuals.traj read ``s.gp`` first.  A
-    kept-best structure inherits its parent's dict verbatim, so refreshing
-    only the flat fields leaves those readers showing the parent's old
-    (pre-DFT, high-uncertainty) numbers next to the refreshed residual.
+    OUTPUT.txt, gp_plot and Individuals.traj read ``s.gp`` first, while the
+    callers update the flat fields themselves.  A kept-best structure
+    inherits its parent's dict verbatim, so refreshing only the flat fields
+    leaves those readers showing the parent's old (pre-DFT, high-uncertainty)
+    numbers next to the refreshed residual.
 
-    With ``result=None`` the inherited flat fields are used instead, so a
+    With ``result=None`` the inherited flat fields are read instead, so a
     copied dict can be reconciled even when no fresh prediction is available.
     """
     gp = getattr(s, "gp", None)
@@ -426,9 +427,6 @@ def _sync_gp_dict(s, result=None, residual=None):
         getattr(s, "residual", None))
     if math.isfinite(res):
         gp["residual"] = res
-    number = getattr(s, "Number", None)
-    if number is not None:
-        gp["id"] = int(number)
 
 
 def refresh_kept_best_gp_metrics(s, ORG):
