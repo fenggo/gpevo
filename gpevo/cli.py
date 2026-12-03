@@ -154,6 +154,9 @@ def _build_parser():
                               help="calculator: nn, mtp")
     parser_cdata.add_argument("--f", type=int, default=1,
                               help="feature mode (1=raw; 2=energy averaged per molecule)")
+    parser_cdata.add_argument("--code", type=str, default="gulp",
+                              choices=("gulp", "lammps"),
+                              help="feature engine: gulp (default) or lammps")
 
     parser_add = subparsers.add_parser(
         "add",
@@ -399,7 +402,8 @@ def main(argv=None):
         return
     if args.command == "calcdata":
         from gpevo.uspexkit.core import calcdata
-        calcdata(traj=args.t, step=args.step, n=args.n, c=args.c, f=args.f)
+        calcdata(traj=args.t, step=args.step, n=args.n, c=args.c, f=args.f,
+                 code=args.code)
         return
     if args.command == "add":
         from gpevo.uspexkit.core import add

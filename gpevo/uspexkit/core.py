@@ -236,13 +236,65 @@ def get_lammps_energies(n=1, inp='input', ffield='ffield', log='out-feature'):
     return get_reaxff_energies(log)
 
 
-def get_lammps_hbond_feature(n=1, target='cho'):
+def _write_lammps_input_for_atoms(atoms, inp='inp-feature', ffield='ffield',
+                                  step=1000):
+    """Write a standalone LAMMPS ReaxFF input/data pair for one Atoms object.
+
+    Unlike get_lammps_energies() (which derives from an existing GP-step
+    ``input``), calcdata iterates over trajectories, so the geometry has to be
+    written from the Atoms object itself.
+    """
+    from irff.md.lammps import writeLammpsData
+
+    symbols = [str(s) for s in atoms.get_chemical_symbols()]
+    specorder = list(dict.fromkeys(symbols))
+    data = 'coo-feature'
+    writeLammpsData(atoms, data=data, specorder=specorder,
+                    units='real', atom_style='charge')
+    names = ['eb', 'ea', 'elp', 'emol', 'ev', 'epen', 'ecoa', 'ehb',
+             'et', 'eco', 'ew', 'ep', 'efi', 'eqeq']
+    lines = ['units real\n', 'atom_style charge\n', f'read_data {data}\n',
+             'pair_style reaxff NULL checkqeq yes\n',
+             f'pair_coeff * * {ffield} ' + ' '.join(specorder) + '\n',
+             'neighbor 2.5 bin\n',
+             'neigh_modify every 1 delay 0 check yes\n',
+             'fix rex all qeq/reaxff 1 0.0 10.0 1.0e-6 reaxff\n',
+             'min_style cg\n', 'min_modify line quadratic\n',
+             'compute reax all pair reaxff\n']
+    for i, name in enumerate(names, 1):
+        lines.append(f'variable {name} equal c_reax[{i}]\n')
+    lines.append('thermo_style custom step temp epair etotal press vol '
+                 'v_eb v_ea v_elp v_ev v_epen v_ecoa v_ehb v_et v_eco v_ew v_ep\n')
+    lines.append(f'minimize 1.0e-12 1.0e-7 {step} {step * 2}\n')
+    with open(inp, 'w') as fh:
+        fh.writelines(lines)
+    return inp
+
+
+def get_lammps_feature(atoms, n=1, ffield='ffield', step=1000,
+                       log='out-feature'):
+    """Feature components for one Atoms, computed by LAMMPS ReaxFF."""
+    from irff.md.lammps import get_reaxff_energies
+
+    _write_lammps_input_for_atoms(atoms, ffield=ffield, step=step)
+    lmp = _lmp_executable()
+    if n == 1:
+        subprocess.call(f'{lmp} < inp-feature > {log}', shell=True)
+    else:
+        subprocess.call(f'mpirun -n {n} {lmp} < inp-feature > {log}',
+                        shell=True)
+    return get_reaxff_energies(log)
+
+
+def get_lammps_hbond_feature(n=1, target='cho', atoms=None, step=1000):
     """Isolate one C-H-X hydrogen-bond type via a Dehb-zeroed ffield."""
     from gpevo.uspexkit.utils import generate_hbond_ffield
 
     ffield = generate_hbond_ffield(target)
-    return get_lammps_energies(n=n, ffield=ffield,
-                              log=f'out-hbond-{target}')
+    log = f'out-hbond-{target}'
+    if atoms is None:
+        return get_lammps_energies(n=n, ffield=ffield, log=log)
+    return get_lammps_feature(atoms, n=n, ffield=ffield, step=step, log=log)
 
 
 def get_nmol(atoms):
@@ -484,9 +536,10 @@ def gp(tolerance=0.005,step=1000,n=1,b=1.5,u=0.04,f=1,dat='data',dft=0,den=1.82,
     }
     
 
-def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1):
+def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp'):
     ''' c: calculator, which mathine learning potential to be used
-        f: feature 模式 (1=原始总能量; 2=能量项按分子数平均, 密度除外) '''
+        f: feature 模式 (1=原始总能量; 2=能量项按分子数平均, 密度除外)
+        code: 特征引擎, 'gulp'(默认) 或 'lammps' '''
     # generate_hbond_lib() 在 dst 已存在时直接复用，不会检查它是否与当前
     # reaxff_nn.lib / ffield 一致。calcdata 是全量重算，先删掉这三个派生的
     # 氢键 lib，强制按当前力场重新生成，避免用到陈旧参数。
@@ -513,10 +566,16 @@ def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1):
            atoms = lammps_opt_mtp(atoms=atoms,step=step,n=n,lib='pot.almtp')
         else:
            raise RuntimeError("Caluclator not supported!") 
-        e     = get_feature(atoms,n=n,lib='reaxff_nn')
-        e_cho = get_hbond_feature(atoms,n=n,elements='H core C core O core')
-        e_chn = get_hbond_feature(atoms,n=n,elements='H core C core N core')
-        e_chc = get_hbond_feature(atoms,n=n,elements='H core C core C core')
+        if code == 'lammps':
+            e     = get_lammps_feature(atoms,n=n,step=step)
+            e_cho = get_lammps_hbond_feature(n=n,target='cho',atoms=atoms,step=step)
+            e_chn = get_lammps_hbond_feature(n=n,target='chn',atoms=atoms,step=step)
+            e_chc = get_lammps_hbond_feature(n=n,target='chc',atoms=atoms,step=step)
+        else:
+            e     = get_feature(atoms,n=n,lib='reaxff_nn')
+            e_cho = get_hbond_feature(atoms,n=n,elements='H core C core O core')
+            e_chn = get_hbond_feature(atoms,n=n,elements='H core C core N core')
+            e_chc = get_hbond_feature(atoms,n=n,elements='H core C core C core')
 
         sc = get_nmol(atoms) if f==2 else 1.0
 
