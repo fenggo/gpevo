@@ -1583,7 +1583,13 @@ def _gp_active_learning(ORG, POP, fitness):
                         backend=params["backend"],
                         training_iter=int(params["training_iter"]),
                         learning_rate=float(params["learning_rate"]),
-                        log_dir=res_folder)
+                        log_dir=res_folder,
+                        # The GP step's code is the last abinitioCode entry
+                        # (createORG appends a copy for it).  Use the same
+                        # feature engine here for the post-DFT re-prediction.
+                        code=('lammps' if int(
+                            (getattr(ORG, "abinitioCode", None) or [3])[-1]
+                        ) == 4 else 'gulp'))
     if not ok or not isinstance(results, dict) or not results:
         console_print("  Warning: uspexkit.pred returned no predictions, "
                       "fitness left unchanged")
