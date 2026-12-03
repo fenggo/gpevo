@@ -960,7 +960,8 @@ def load_gaussian_process(X, y, y_eng, backend="gpytorch",
 
 def pred(t="Individuals.traj", g=None, gen=None, f=1, den=1.88, ids=None,x=-1,
          c='nn',step=300, ncpu=8, dat="data", tolerance=0.001, features=None,
-         backend="gpytorch",training_iter=200,learning_rate=0.1,log_dir=None):
+         backend="gpytorch",training_iter=200,learning_rate=0.1,log_dir=None,
+         code='gulp'):
     """
     Predict density and energy using Gaussian Process.
 
@@ -976,6 +977,7 @@ def pred(t="Individuals.traj", g=None, gen=None, f=1, den=1.88, ids=None,x=-1,
         ncpu: number of CPUs
         dat: data directory name
         tolerance: structure matching tolerance
+        code: feature engine, 'gulp' (default) or 'lammps'
         features: optional ``{crystal id: 10-D feature}`` already computed for
             these very structures (the GP step of this generation).  A crystal
             found here skips the ReaxFF re-optimisation and its four GULP runs;
@@ -1065,10 +1067,16 @@ def pred(t="Individuals.traj", g=None, gen=None, f=1, den=1.88, ids=None,x=-1,
 
             volume  = atoms_mlp.get_volume()
             density = masses / volume / 0.602214129
-            e       = get_feature(atoms_mlp,n=ncpu,lib='reaxff_nn')
-            e_cho   = get_hbond_feature(atoms_mlp,n=ncpu,elements='H core C core O core')
-            e_chn   = get_hbond_feature(atoms_mlp,n=ncpu,elements='H core C core N core')
-            e_chc   = get_hbond_feature(atoms_mlp,n=ncpu,elements='H core C core C core')
+            if code == 'lammps':
+                e     = get_lammps_feature(atoms_mlp,n=ncpu,step=step)
+                e_cho = get_lammps_hbond_feature(n=ncpu,target='cho',atoms=atoms_mlp,step=step)
+                e_chn = get_lammps_hbond_feature(n=ncpu,target='chn',atoms=atoms_mlp,step=step)
+                e_chc = get_lammps_hbond_feature(n=ncpu,target='chc',atoms=atoms_mlp,step=step)
+            else:
+                e       = get_feature(atoms_mlp,n=ncpu,lib='reaxff_nn')
+                e_cho   = get_hbond_feature(atoms_mlp,n=ncpu,elements='H core C core O core')
+                e_chn   = get_hbond_feature(atoms_mlp,n=ncpu,elements='H core C core N core')
+                e_chc   = get_hbond_feature(atoms_mlp,n=ncpu,elements='H core C core C core')
 
             # if f == 1:
             if f==1:

@@ -90,6 +90,9 @@ def _build_parser():
                              help="structure matching tolerance")
     parser_pred.add_argument("--c", type=str, default="nn",
                              help="calculator to use: nn, mtp")
+    parser_pred.add_argument("--code", type=str, default="gulp",
+                             choices=("gulp", "lammps"),
+                             help="feature engine: gulp (default) or lammps")
 
     parser_gpt = subparsers.add_parser(
         "gpt",
@@ -383,7 +386,8 @@ def main(argv=None):
         from gpevo.uspexkit.core import pred
         pred(t=args.t, g=args.g, gen=args.gen, f=args.f, den=args.den,
              ids=args.ids, x=args.x, c=args.c, step=args.step,
-             ncpu=args.ncpu, dat=args.data, tolerance=args.tolerance)
+             ncpu=args.ncpu, dat=args.data, tolerance=args.tolerance,
+             code=args.code)
         return
     if args.command == "gpt":
         from gpevo.tools.gpt import gpt
