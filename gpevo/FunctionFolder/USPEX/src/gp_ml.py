@@ -397,6 +397,40 @@ def _persisted_feature(s):
     return values
 
 
+def _sync_gp_dict(s, result=None, residual=None):
+    """Push a re-prediction onto ``s.gp`` as well as the flat fields.
+
+    OUTPUT.txt, gp_plot and Individuals.traj read ``s.gp`` first.  A
+    kept-best structure inherits its parent's dict verbatim, so refreshing
+    only the flat fields leaves those readers showing the parent's old
+    (pre-DFT, high-uncertainty) numbers next to the refreshed residual.
+
+    With ``result=None`` the inherited flat fields are used instead, so a
+    copied dict can be reconciled even when no fresh prediction is available.
+    """
+    gp = getattr(s, "gp", None)
+    if not isinstance(gp, dict):
+        return
+    if result is None:
+        result = {
+            "density_gp": getattr(s, "density_gp", None),
+            "uncertainty": getattr(s, "uq", None),
+            "energy_pred": getattr(s, "energy_gp", None),
+            "uncertainty_eng": getattr(s, "uq_eng", None),
+        }
+    for key in ("density_gp", "uncertainty", "energy_pred", "uncertainty_eng"):
+        value = _finite(result.get(key))
+        if math.isfinite(value):
+            gp[key] = value
+    res = _finite(residual) if residual is not None else _finite(
+        getattr(s, "residual", None))
+    if math.isfinite(res):
+        gp["residual"] = res
+    number = getattr(s, "Number", None)
+    if number is not None:
+        gp["id"] = int(number)
+
+
 def refresh_kept_best_gp_metrics(s, ORG):
     """Re-predict a kept-best structure's GP scalars with the *current* model.
 
@@ -416,6 +450,11 @@ def refresh_kept_best_gp_metrics(s, ORG):
     """
     if not gp_enabled(ORG):
         return False
+    # A copied kept-best inherits both the flat fields (refreshed at the end
+    # of the last generation) and its parent's s.gp dict (still the pre-DFT
+    # prediction).  Reconcile them first so OUTPUT.txt / gp_plot never mix the
+    # two, even when predict_from_feature has no cached model to refresh with.
+    _sync_gp_dict(s)
     feature = _persisted_feature(s)
     if feature is None:
         return False
@@ -434,6 +473,7 @@ def refresh_kept_best_gp_metrics(s, ORG):
         s.sigma_gp = _to_sigma(result.get("uncertainty"))
         s.sigma_eng = _to_sigma(result.get("uncertainty_eng"))
         s.gp_pred = dict(result)
+        _sync_gp_dict(s, result)
         return True
     except Exception as exc:
         console_print(f"  Kept-best GP refresh skipped: {exc}")
@@ -471,6 +511,7 @@ def apply_pred_metrics(s, entry):
     s.uq_eng = _finite(entry.get("uncertainty_eng"))
     s.sigma_eng = _to_sigma(entry.get("uncertainty_eng"))
     s.gp_pred = dict(entry)
+    _sync_gp_dict(s, entry, residual=residual)
     return True
 
 
