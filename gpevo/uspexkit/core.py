@@ -1703,6 +1703,23 @@ def _print_symmetry_info(atoms, symprec):
 #  sample - 采样结构
 # ──────────────────────────────────────────────
 
+def _ensure_energy(atoms):
+    """Give a frame a 0.0 single-point energy when it has none.
+
+    irff's training loop calls ``atoms.get_potential_energy()`` on every frame;
+    a frame without a calculator raises ``RuntimeError: Atoms object has no
+    calculator.``  Real energies (including ones stored in the source
+    trajectory) are preserved.
+    """
+    try:
+        energy = atoms.get_potential_energy()
+    except Exception:
+        energy = None
+    if energy is None or not np.isfinite(energy):
+        atoms.calc = SinglePointCalculator(atoms, energy=0.0)
+    return atoms
+
+
 def sample(ind="", t=None):
     """Sample structures by index to samples.traj."""
     traj_w = TrajectoryWriter("samples.traj", mode="w")
@@ -1712,12 +1729,11 @@ def sample(ind="", t=None):
         if t is not None:
             images = Trajectory(t)
             for i in ids:
-                traj_w.write(atoms=images[i])
+                traj_w.write(atoms=_ensure_energy(images[i]))
         else:
             for i in ids:
                 atoms = read(f"{i}/POSCAR.{i}_opt")
-                atoms.calc = SinglePointCalculator(atoms, energy=0.0)
-                traj_w.write(atoms=atoms)
+                traj_w.write(atoms=_ensure_energy(atoms))
 
     traj_w.close()
 
