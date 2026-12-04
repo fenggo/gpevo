@@ -18,8 +18,8 @@ Three panels:
    (y) and the ±1.96σ uncertainty of *that* prediction as the error bar; dots
    joined by a line are the best density found so far, and a red diamond tied to
    its square by a dashed bracket is the DFT reference of that crystal.
-3. **Learning** -- per generation the GP uncertainty (σ) of the population and
-   the labels/LOO RMSE of the training set, when the run logged them.
+3. **Learning** -- per generation the GP uncertainty (σ) of the population,
+   with the labels added in that generation as a backdrop when logged.
 
 Parsing follows ``ei_select.py``; the random baseline is the new part.
 """
@@ -537,7 +537,7 @@ def plot_convergence(ei_series, out_png):
 
 
 def plot_learning(summary, learning, out_png):
-    """Per-generation mean UC of EI picks / TOP-10 by GP density, labels and LOO RMSE."""
+    """Per-generation mean UC of EI picks / TOP-10, with labels added per generation."""
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -549,32 +549,30 @@ def plot_learning(summary, learning, out_png):
     sigmas = [summary[gen].get("sigma_ei", float("nan")) for gen in gens]
     top10 = [summary[gen].get("sigma_top10", float("nan")) for gen in gens]
     labelled = [learning.get(gen, {}).get("added", float("nan")) for gen in gens]
-    rmses = [learning.get(gen, {}).get("rmse_density", float("nan")) for gen in gens]
     if (not any(map(math.isfinite, sigmas))
             and not any(map(math.isfinite, top10))
-            and not any(map(math.isfinite, rmses))):
-        return "  (learning plot skipped: the run logged neither σ nor a LOO RMSE)"
+            and not any(map(math.isfinite, labelled))):
+        return "  (learning plot skipped: the run logged neither σ nor labels)"
 
-    # Early generations before GP/density logging started carry no σ, RMSE or
-    # labels, so they only widen the x-range with a blank left margin. Keep only
-    # generations that actually have data, so the plot begins at the first one.
+    # Early generations before GP/density logging started carry no σ or
+    # labels, so they only widen the x-range with a blank left margin. Keep
+    # only generations that actually have data, so the plot begins at the
+    # first one.
     has_data = [any((math.isfinite(s), math.isfinite(t),
-                     math.isfinite(l), math.isfinite(r)))
-                for s, t, l, r in zip(sigmas, top10, labelled, rmses)]
+                     math.isfinite(l)))
+                for s, t, l in zip(sigmas, top10, labelled)]
     if not any(has_data):
-        return "  (learning plot skipped: no generation logged σ, RMSE or labels)"
+        return "  (learning plot skipped: no generation logged σ or labels)"
     plot_gens = [g for g, ok in zip(gens, has_data) if ok]
     plot_sigmas = [s for s, ok in zip(sigmas, has_data) if ok]
     plot_top10 = [t for t, ok in zip(top10, has_data) if ok]
     plot_labelled = [l for l, ok in zip(labelled, has_data) if ok]
-    plot_rmses = [r for r, ok in zip(rmses, has_data) if ok]
 
     fig, ax = plt.subplots(figsize=(16, 8))
-    # The second axis only holds LOO RMSE / label counts.  Without learning
-    # data an unconditional twinx() leaves a meaningless 0-1 scale on the
-    # right, so create it only when there is something to put on it.
-    has_twin = (any(map(math.isfinite, plot_rmses))
-                or any(map(math.isfinite, plot_labelled)))
+    # The second axis holds only the per-generation label counts as a relative
+    # backdrop.  Without them a twinx() would leave a meaningless 0-1 scale
+    # on the right, so create it only when there is data.
+    has_twin = any(map(math.isfinite, plot_labelled))
     twin = ax.twinx() if has_twin else None
     if any(map(math.isfinite, plot_sigmas)):
         pairs = [(g, s) for g, s in zip(plot_gens, plot_sigmas)
@@ -590,12 +588,7 @@ def plot_learning(summary, learning, out_png):
         ax.plot([g for g, _ in pairs], [t for _, t in pairs],
                 "^--", color="#2980b9", lw=1.6, ms=5,
                 label="mean UC of TOP-10 cocrystal")
-    if has_twin and any(map(math.isfinite, plot_rmses)):
-        twin.plot(plot_gens, plot_rmses, "s--", color="#d35400", lw=1.6, ms=5,
-                  label="LOO RMSE (density)")
-        twin.set_ylabel(r"LOO RMSE (g/cm$^3$)", color="#d35400",
-                        fontsize=32)
-    if has_twin and any(map(math.isfinite, plot_labelled)):
+    if has_twin:
         twin.bar(plot_gens, [0.0 if not math.isfinite(v) else v for v in plot_labelled],
                  width=0.5, color="#27ae60", alpha=0.25,
                  label="labels added in this generation")
@@ -606,7 +599,9 @@ def plot_learning(summary, learning, out_png):
     ax.grid(True, alpha=0.25, linestyle="--")
     ax.tick_params(axis="both", labelsize=24)
     if twin is not None:
-        twin.tick_params(axis="y", labelsize=24)
+        # Label counts are only a relative backdrop: no numeric ticks on the
+        # right, and no LOO RMSE axis label (that trace is no longer drawn).
+        twin.tick_params(axis="y", labelright=False)
     main_handles, main_labels = ax.get_legend_handles_labels()
     twin_handles, twin_labels = (twin.get_legend_handles_labels()
                                  if twin is not None else ([], []))

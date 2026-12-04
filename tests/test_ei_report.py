@@ -232,6 +232,37 @@ def test_learning_plot_draws_the_top10_curve(run, tmp_path, monkeypatch):
     assert len(captured["fig"].axes) == 2          # twin kept when data exists
 
 
+def test_learning_plot_has_no_rmse_curve_or_right_numbers(run, tmp_path, monkeypatch):
+    """LOO RMSE is not drawn and the right axis shows no tick numbers."""
+    import matplotlib.figure
+    path, res, _densities, _picks = run
+    captured = {}
+
+    def fake_savefig(self, *args, **kwargs):
+        captured["fig"] = self
+    monkeypatch.setattr(matplotlib.figure.Figure, "savefig", fake_savefig)
+
+    rows, gen_ids = report_module.parse_individuals(str(res / "Individuals"))
+    pred = report_module.parse_output_gp(str(res / "OUTPUT.txt"))
+    dft = report_module.parse_density_log(str(res / "density.log"))
+    ei_log = report_module.parse_ei_log(os.path.join(path, "ei.log"))
+    summary = report_module.build_summary(rows, gen_ids, pred, dft, ei_log)
+    learning = report_module.parse_learning_curve(os.path.join(path, "log"))
+
+    assert "Saved" in report_module.plot_learning(
+        summary, learning, str(tmp_path / "learning.png"))
+    fig = captured["fig"]
+    assert len(fig.axes) == 2                    # label bars still on the twin
+    all_labels = [line.get_label() for a in fig.axes for line in a.get_lines()]
+    assert "LOO RMSE (density)" not in all_labels, all_labels
+    twin = fig.axes[1]
+    assert twin.get_ylabel() == ""              # RMSE axis label gone
+    assert twin.get_yticklabels() == []         # no numbers on the right
+    assert twin.containers                     # label bars still drawn
+    legend = fig.axes[0].get_legend()
+    assert "LOO RMSE" not in "".join(t.get_text() for t in legend.get_texts())
+
+
 def test_learning_plot_omits_the_right_axis_without_data(run, tmp_path, monkeypatch):
     """No GP learning curve lines -> no meaningless 0-1 axis on the right."""
     import matplotlib.figure
