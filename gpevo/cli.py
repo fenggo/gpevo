@@ -278,6 +278,17 @@ def _build_parser():
     parser_pack.add_argument("--traj", default=None, help="trajectory file")
     parser_pack.add_argument("--range", dest="range_", metavar="RANGE",
                              default=None, help="index range, e.g. 1-10")
+    parser_sample = subparsers.add_parser(
+        "sample",
+        help="sample structures by index into samples.traj",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser_sample.add_argument("--ind", default="",
+                               help="space-separated indices: 0-based frame "
+                                    "numbers with --t, crystal ids without it")
+    parser_sample.add_argument("--t", default=None,
+                               help="trajectory file; default: read "
+                                    "<index>/POSCAR.<index>_opt")
     parser_tp = subparsers.add_parser(
         "target-primitive",
         help="check whether an optType-14 target reduces to the run's cell",
@@ -451,6 +462,10 @@ def main(argv=None):
     if args.command == "pack":
         from gpevo.uspexkit.core import pack
         pack(output=args.output, traj=args.traj, range_=args.range_)
+        return
+    if args.command == "sample":
+        from gpevo.uspexkit.core import sample
+        sample(ind=args.ind, t=args.t)
         return
     if args.command == "target-primitive":
         from gpevo.tools.target_primitive import target_primitive
