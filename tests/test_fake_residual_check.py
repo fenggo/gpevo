@@ -280,6 +280,66 @@ def test_input_fakerescut_parsing(tmp_path, monkeypatch):
     assert G["ORG_STRUC"].fakeResCut == 50.0
 
 
+# --------------------------------------------------------------------------
+# optType-13 weighted residual reused by the fake-low-energy gate
+# --------------------------------------------------------------------------
+
+def _weighted_org(tmp_path, explicit, weight):
+    header = ", etot, ebond, eang, etor, evdw, ehb_cho, ehb_chn, ehb_chc, ecoul, density"
+    # one training row: zero everywhere, density 1.9
+    np.savetxt(str(tmp_path / "feature_mlp.csv"),
+               np.array([[0] + [0.0] * 9 + [1.9]]), delimiter=",",
+               header=header, comments="")
+    return struct(homePath=str(tmp_path), gpData=".",
+                  ecoulWeightExplicit=explicit, ecoulWeight=weight,
+                  fakeResCut=100.0)
+
+
+def test_gate_residual_is_raw_unless_ecoul_weight_set(tmp_path):
+    # ecoul differs by 90 -> raw residual 8100 > 100
+    s = struct(residual=8100.0, gp_feature=[0.0] * 8 + [90.0, 1.9])
+    assert is_fake_residual(s, ORG=_weighted_org(tmp_path, False, 0.0001)) is True
+
+
+def test_explicit_ecoul_weight_softens_the_gate(tmp_path):
+    # weight 0.01 == ecoul/10 before squaring: 0.01 * 90**2 = 81 < 100
+    org = _weighted_org(tmp_path, True, 0.01)
+    s = struct(Enthalpies=[-100.0], Step=[4], Error=0,
+               residual=8100.0, gp_feature=[0.0] * 8 + [90.0, 1.9])
+    assert is_fake_residual(s, ORG=org) is False
+    assert mark_fake_residual(s, ORG=org) is False
+
+
+def test_weighted_gate_falls_back_without_10d_feature(tmp_path):
+    s = struct(residual=8100.0)                 # CLI / restarted: no gp_feature
+    assert is_fake_residual(s, ORG=_weighted_org(tmp_path, True, 0.01)) is True
+
+
+def test_input_ecoul_weight_explicit_flag(tmp_path, monkeypatch):
+    from gpevo.FunctionFolder.USPEX.src import createORG_System
+
+    def run(text):
+        (tmp_path / "INPUT.txt").write_text(text)
+        monkeypatch.chdir(tmp_path)
+        ORG = struct(numSpeciesSymbols="C O N H", molecule=1, varcomp=0,
+                     dimension=3, atomType=[], numIons=[1], numMols=[],
+                     minDistMatrice=None, goodBonds=None, valences=[],
+                     NvalElectrons=[], homePath=str(tmp_path), resFolder="",
+                     opt_sign=1, optType=1, abinitioCode=[1])
+        G["ORG_STRUC"] = ORG
+        createORG_System.createORG_System(str(tmp_path / "INPUT.txt"))
+        return G["ORG_STRUC"]
+
+    block = "% atomType\nC O N H\n% EndAtomType\n"
+    org = run(block)
+    assert org.ecoulWeightExplicit is False
+    assert org.ecoulWeight == pytest.approx(0.0001)
+
+    org = run(block + "0.01 : ecoulWeight\n")
+    assert org.ecoulWeightExplicit is True
+    assert org.ecoulWeight == pytest.approx(0.01)
+
+
 def test_input_without_fakerescut_keeps_default(tmp_path, monkeypatch):
     from gpevo.FunctionFolder.USPEX.src.createORGDefault import createORGDefault
     from gpevo.FunctionFolder.USPEX.src.createORG_AbinitCode import \

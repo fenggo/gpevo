@@ -103,6 +103,10 @@ def createORG_System(inputFile):
     # 1.0 reproduces the raw residual.  Defaults: etot 0.0, evdw 0.0001,
     # ecoul 0.0001, density 0.01.  The residual stored by gp() itself
     # (gp.csv / OOD gates / EI) is never touched.
+    # ``ecoulWeightExplicit`` records whether INPUT.txt actually set the knob:
+    # the fake-low-energy gate (residual_check) reuses it as the Coulomb-column
+    # weight but defaults to 1.0 (raw residual) when it was not set, so the
+    # gate's default behaviour stays unchanged.
     raw = p.option("densityWeight")
     try:
         ORG.densityWeight = float(raw) if raw is not None else 0.01
@@ -114,6 +118,7 @@ def createORG_System(inputFile):
     except (TypeError, ValueError):
         ORG.etotWeight = 0.0
     raw = p.option("ecoulWeight")
+    ORG.ecoulWeightExplicit = raw is not None
     try:
         ORG.ecoulWeight = float(raw) if raw is not None else 0.0001
     except (TypeError, ValueError):
