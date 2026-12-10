@@ -62,53 +62,13 @@ def _residual_value(s):
     return scalar if math.isfinite(scalar) else None
 
 
-def _rejection_residual(s, ORG):
-    """Residual the fake-low-energy gate compares against its cutoff.
-
-    By default this is exactly the raw GP residual: all 10-D feature columns
-    have weight 1.0, so the gate's behaviour is unchanged.  When INPUT.txt
-    explicitly set ``ecoulWeight`` (recorded as ``ORG.ecoulWeightExplicit`` by
-    createORG_System), that value becomes the weight of the Coulomb column
-    (index 8): 0.01 is equivalent to dividing ecoul by 10 before summing
-    squared differences.  Other columns stay at 1.0 and the nearest-neighbour
-    row is still chosen with the unweighted distance, exactly as in
-    CalcFitness_310.opt_type_13_fitness -- we reuse that helper rather than
-    adding a second residual implementation.
-
-    Falls back to the raw residual when the 10-D feature or the training file
-    is unavailable (restarted / CLI individuals only carry scalar residuals).
-    """
-    raw = _residual_value(s)
-    if raw is None or ORG is None:
-        return raw
-    if not getattr(ORG, "ecoulWeightExplicit", False):
-        return raw
-    try:
-        weight = float(ORG.ecoulWeight)
-    except (TypeError, ValueError):
-        return raw
-    try:
-        # CalcFitness_310 imports residual_check at module level, so this has
-        # to stay lazy (the 310 package also needs import_module, not a
-        # dotted from-import, because its name starts with a digit).
-        from importlib import import_module
-
-        calc = import_module("gpevo.FunctionFolder.USPEX.310.CalcFitness_310")
-        value, ok = calc.opt_type_13_fitness(
-            ORG, s, raw, weights=(1.0, 1.0, weight, 1.0))
-        return value if ok else raw
-    except Exception:
-        return raw
-
-
 def is_fake_residual(s, cutoff=None, ORG=None) -> bool:
     """True only for a finite residual strictly greater than the cutoff.
 
     The cutoff comes from ``ORG.fakeResCut`` (INPUT `fakerescut`), falling back
-    to FAKE_RESIDUAL_CUT.  An explicit *cutoff* overrides both.  The residual
-    is the weighted one from ``_rejection_residual`` (raw by default).
+    to FAKE_RESIDUAL_CUT.  An explicit *cutoff* overrides both.
     """
-    value = _rejection_residual(s, ORG)
+    value = _residual_value(s)
     if value is None:
         return False
     limit = float(cutoff) if cutoff is not None else _cutoff(ORG)
@@ -128,12 +88,12 @@ def mark_fake_residual(s, label="", cutoff=None, ORG=None) -> bool:
     idempotent and do not re-raise Error or re-print the warning.
     """
     limit = float(cutoff) if cutoff is not None else _cutoff(ORG)
-    if not is_fake_residual(s, limit, ORG):
+    if not is_fake_residual(s, limit):
         return False
     if getattr(s, _FAKE_FLAG, False):
         return False
 
-    value = _rejection_residual(s, ORG)
+    value = _residual_value(s)
     enthalpies = np.asarray(s.Enthalpies, dtype=float).copy()
     enthalpies[-1] = 100000.0
     s.Enthalpies = enthalpies
