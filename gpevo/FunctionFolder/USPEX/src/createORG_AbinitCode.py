@@ -128,6 +128,21 @@ def createORG_AbinitCode(inputFile):
     else:
         ORG.abinitioCode = [int(vals)]
 
+    # MACE in-process relaxation (abinitioCode 5).  The potential is fixed to
+    # mace_pot.model in each CalcFold; these knobs only tune the ASE relaxation
+    # and are optional -- the defaults live in Write_MACE.run_mace_relax().
+    for key in ("maceDevice", "maceOptimizer"):
+        raw = p.scalar(key)
+        if raw is not None:
+            setattr(ORG, key, str(raw))
+    for key in ("maceEps", "maceMaxStep", "maceMaxMove"):
+        raw = p.scalar(key)
+        if raw is not None:
+            try:
+                setattr(ORG, key, float(raw))
+            except (TypeError, ValueError):
+                pass
+
     raw = p.scalar("whichCluster")
     if raw is not None:
         try:

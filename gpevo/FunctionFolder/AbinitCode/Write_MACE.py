@@ -1,0 +1,131 @@
+"""In-process MACE geometry relaxation (abinitioCode 5).
+
+A code-5 step runs the MACE potential inside the gpevo process (there is no
+external scheduler command).  The relaxed geometry and energy are written in
+the same on-disk form GULP uses -- ``optimized.structure`` (GULP ``dump``
+format) and ``output`` -- so the existing ``Read_GULP`` /
+``Read_GULP_Structure`` path consumes the result unchanged.
+
+The MACE package is imported lazily: it is optional, and a run that never
+selects code 5 must not need torch/mace installed.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+
+import numpy as np
+
+from gpevo.log_utils import console_print
+from gpevo.matrix import latConverter
+from gpevo.runtime import G
+from gpevo.FunctionFolder.sys.Write_POSCAR import _symbol
+
+# Optimizer names accepted by INPUT `maceOptimizer` (default bfgs).
+_OPTIMIZERS = ("bfgs", "lbfgs", "fire")
+
+
+def _atoms(s, atom_type):
+    """ASE Atoms of the individual, fractional coordinates in atom-type order."""
+    from ase import Atoms
+
+    num_ions = [int(n) for n in np.asarray(s.numIons, dtype=float).reshape(-1)]
+    lattice = np.asarray(s.LATTICE, dtype=float).reshape(3, 3)
+    coor = np.asarray(s.COORDINATES, dtype=float).reshape(-1, 3)
+    symbols = []
+    for i, n in enumerate(num_ions):
+        z = atom_type[i] if i < len(atom_type) else 1
+        symbols.extend([_symbol(int(z))] * n)
+    if len(symbols) != len(coor) or not symbols:
+        raise ValueError(f"MACE: numIons/COORDINATES mismatch "
+                         f"({len(symbols)} symbols, {len(coor)} coordinates)")
+    return Atoms(symbols=symbols, cell=lattice, scaled_positions=coor, pbc=True)
+
+
+def _write_gulp_like(atoms, energy):
+    """Write GULP-style ``optimized.structure`` and ``output``.
+
+    ``Read_GULP_Structure`` parses the 6 lattice parameters after ``cell``
+    (degrees) and the fractional ``core`` lines; ``Read_GULP._get_stuff_energy``
+    reads a numeric fifth token on a ``total lattice energy ... ev`` line.
+    """
+    lat6 = latConverter(np.asarray(atoms.cell, dtype=float).reshape(3, 3)).reshape(-1)
+    lat6[3:6] = np.degrees(lat6[3:6])
+    lines = ["dump", "cell",
+             " ".join(f"{x:10.6f}" for x in lat6[:6]),
+             "fractional"]
+    for atom in atoms:
+        f = atom.scaled_position
+        lines.append(f"{atom.symbol} core {f[0]:.8f} {f[1]:.8f} {f[2]:.8f}")
+    with open("optimized.structure", "w") as fp:
+        fp.write("\n".join(lines) + "\n")
+    with open("output", "w") as fp:
+        fp.write(f" Total lattice energy : {energy:.8f} eV\n")
+
+
+def resolve_mace_model(ORG):
+    """Return the CalcFold-local path to the MACE potential.
+
+    The canonical location is ``<home>/Specific/mace_pot.model``, exactly like
+    GULP's ``Specific/*.psf``.  It is copied into the CalcFold so the ASE
+    calculator only ever sees a local path.  An absolute ``maceModel`` takes
+    precedence.
+    """
+    model_name = getattr(ORG, "maceModel", "mace_pot.model") or "mace_pot.model"
+    home = getattr(ORG, "homePath", None) or ""
+    source = (model_name if os.path.isabs(model_name)
+              else os.path.join(home, "Specific", model_name))
+    model_path = model_name
+    if (not os.path.exists(model_path) and os.path.exists(source)
+            and os.path.abspath(source) != os.path.abspath(model_path)):
+        shutil.copyfile(source, model_path)
+    if not os.path.exists(model_path):
+        raise FileNotFoundError(f"MACE potential not found: {source}")
+    return model_path
+
+
+def _mace_calculator(model_path, device):
+    """Create the MACE ASE calculator; isolated so tests can stub it."""
+    from mace.calculators import MACECalculator
+
+    return MACECalculator(model_paths=model_path, device=device)
+
+
+def run_mace_relax(ind_no):
+    """Relax individual *ind_no* in-process with MACE; write GULP-style output."""
+    ORG = G["ORG_STRUC"]
+    s = G["POP_STRUC"].POPULATION[ind_no]
+
+    model_path = resolve_mace_model(ORG)
+    device = getattr(ORG, "maceDevice", None)
+    if not device:
+        import torch
+
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    optimizer = str(getattr(ORG, "maceOptimizer", "bfgs") or "bfgs").lower()
+    if optimizer not in _OPTIMIZERS:
+        console_print(f"  Warning: unknown maceOptimizer {optimizer!r}, using bfgs")
+        optimizer = "bfgs"
+    eps = float(getattr(ORG, "maceEps", 0.05))
+    max_step = int(getattr(ORG, "maceMaxStep", 100))
+    max_move = float(getattr(ORG, "maceMaxMove", 0.1))
+    pressure = float(getattr(ORG, "ExternalPressure", 0.0) or 0.0)
+
+    atoms = _atoms(s, list(getattr(ORG, "atomType", [])))
+    atoms.calc = _mace_calculator(model_path, device)
+
+    from ase.filters import ExpCellFilter
+    from ase.optimize import BFGS, FIRE, LBFGS
+    from ase.units import GPa
+
+    opt_cls = {"bfgs": BFGS, "lbfgs": LBFGS, "fire": FIRE}[optimizer]
+    ucf = ExpCellFilter(atoms, scalar_pressure=pressure * GPa)
+    kwargs = {"logfile": "aserelax.log", "trajectory": "calc.traj"}
+    if opt_cls.__name__ != "FIRE":
+        kwargs["maxstep"] = max_move
+    opt_cls(ucf, **kwargs).run(fmax=eps, steps=max_step)
+
+    energy = float(atoms.get_potential_energy())
+    _write_gulp_like(atoms, energy)
+    atoms.calc = None
+    return energy

@@ -1,4 +1,4 @@
-"""Python equivalent of Read_AbinitCode.m (codes 3 and 4)."""
+"""Python equivalent of Read_AbinitCode.m (codes 3, 4 and 5)."""
 from __future__ import annotations
 
 from gpevo.FunctionFolder.AbinitCode.Read_GULP import Read_GULP
@@ -10,4 +10,6 @@ def Read_AbinitCode(code, flag, ID=None):
         return Read_GULP(flag, ID)
     if code == 4:
         return Read_LAMMPS(flag)
+    if code == 5:                       # MACE writes GULP-style output
+        return Read_GULP(flag, ID)
     raise NotImplementedError(f"abinitioCode {code} is not ported yet")

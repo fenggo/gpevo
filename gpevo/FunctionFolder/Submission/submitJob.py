@@ -39,7 +39,8 @@ def _code_exec_line(ORG, code, step):
     from gpevo.FunctionFolder.USPEX.src.gp_ml import is_gp_step
 
     if is_gp_step(ORG, step):
-        from gpevo.FunctionFolder.USPEX.src.gp_ml import _ncpu, gp_feature
+        from gpevo.FunctionFolder.USPEX.src.gp_ml import (
+            _ncpu, gp_feature, gp_feature_code)
 
         # The GP step is vendored: no external ``uspexkit`` package is needed
         # on the compute node.  Keep the same arguments, plus the training
@@ -52,7 +53,7 @@ def _code_exec_line(ORG, code, step):
                 f"--iter={getattr(ORG, 'gpTrainingIter', 200)} "
                 f"--lr={getattr(ORG, 'gpLr', 0.1)} "
                 f"--res-folder={getattr(ORG, 'resFolder', '') or ''} "
-                f"--code={int((getattr(ORG, 'abinitioCode', None) or [3])[-1])}")
+                f"--code={gp_feature_code(ORG)}")
     cmd = ORG.commandExecutable[step - 1] if len(ORG.commandExecutable) >= step else ""
     cmd = str(cmd or "")
     # codes 3 (GULP) and 4 (LAMMPS) deliberately fall through to INPUT.txt's
@@ -288,6 +289,11 @@ def _submit_nonparallel(ind_no, step, code, how_come):
                 apply_gp_metrics(s, result)
         else:
             gp_db_unavailable(ORG, getattr(G["POP_STRUC"], "generation", 0))
+        return 100
+
+    if code == 5:
+        # MACE relaxation already ran in-process from Write_AbinitCode
+        # (CalcFoldN, before this call); there is no external command.
         return 100
 
     # print(f"  Running in CalcFold{s.Folder}: {cmd}")

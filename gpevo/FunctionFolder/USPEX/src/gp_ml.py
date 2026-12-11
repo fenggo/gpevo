@@ -293,6 +293,18 @@ def gp_feature(ORG):
     return int(_opt(ORG, "gpFeature", 1) or 1)
 
 
+def gp_feature_code(ORG):
+    """abinitioCode used by the GP step to compute the 10-D ReaxFF feature.
+
+    code 5 (MACE) relaxes in-process but the ReaxFF energy decomposition that
+    makes up the feature only exists for GULP (3) / LAMMPS (4), so a MACE
+    relaxation falls back to LAMMPS for the feature step.
+    """
+    codes = getattr(ORG, "abinitioCode", None) or [3]
+    last = int(codes[-1])
+    return 4 if last == 5 else last
+
+
 def run_gp(ORG, cwd=None, id_=None):
     """Run ``uspexkit.gp(...)``; returns its metrics dict (None on failure)."""
     backend = _gp_backend(ORG)
@@ -300,7 +312,7 @@ def run_gp(ORG, cwd=None, id_=None):
         return None
     kwargs = {
         "n": _ncpu(ORG),
-        "code": int((getattr(ORG, "abinitioCode", None) or [3])[-1]),
+        "code": gp_feature_code(ORG),
         "dat": str(getattr(ORG, "gpData", "data") or "data"),
         "den": float(getattr(ORG, "gpDen", 0.0) or 0.0),
         "f": gp_feature(ORG),
