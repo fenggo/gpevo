@@ -355,6 +355,7 @@ gpevo ei-report     # 逐代密度演化 + EI 收敛性（见下）
 gpevo ei-report -p DIR --out PREFIX --trials 300
 gpevo gpt --n 5     # 留出 5 个晶体，输出 GP 与 DFT 密度/能量对比（见下）
 gpevo gpt -p DIR --n 5
+gpevo calcdata --c mace  # 用 MACE 弛豫重算训练数据库（见下）
 ```
 
 ### `gpevo gpt`
@@ -370,6 +371,41 @@ gpevo gpt -p DIR --n 5
 `gpt` 的随机森林版本：留出样本、特征、训练/查询划分和标准化**完全一致**，只是把两个高斯过程换成两个 `RandomForestRegressor`（300 棵树，`random_state=37`），用于在同一份数据上直接对比 RF 与 GP。终端表格格式相同（列为 `rf_*`），并输出与 `gpt` 同样样式的 `test_rf_energy.svg` / `test_rf_density.svg`。
 
 随机森林没有后验方差，因此 `sd` 列是**各棵决策树预测值的标准差**（集成离散度），只是不确定性的近似，不是校准过的后验 sigma，不要与 GP 的 sd 直接比较数值。可选参数：`--n`、`--n-estimators`、`--n-jobs`（默认 `-1`，用满所有核）。也可以从 Python 调用 `rft(path, n, seed, plot, n_estimators, n_jobs, prefix)`。
+
+### `gpevo calcdata`
+
+从一个 trajectory（`--t`，默认 `structures.traj`）**全量重算训练数据库**：逐帧用
+`--c` 选定的势弛豫几何、重算 10 维 ReaxFF 特征，并在当前目录重写
+`feature_mlp.csv`、`feature.csv`、`structures_mlp.traj`。输入帧的 DFT 能量/密度
+作为 `feature.csv` 里的标签保留。
+
+`--c mace` 改用 MACE 势做几何优化，替代 GULP ReaxFF（`--c nn`，默认）或
+LAMMPS MTP（`--c mtp`）：
+
+```bash
+gpevo calcdata -t structures.traj --c mace --code gulp \
+    --mace-eps 0.05 --mace-max-step 100
+```
+
+MACE 弛豫用 ASE `ExpCellFilter`（原子 + 晶格联合优化）配 BFGS/LBFGS/FIRE，
+复用与主程序 `abinitioCode 5` 进程内弛豫同一个 calculator。模型查找顺序：
+`--mace-model`、`./Specific/mace_pot.model`、`../Specific/mace_pot.model`、
+仓库自带的 `Specific/mace_pot.model`。`--mace-device` 默认有 cuda 用 cuda，
+否则 cpu。
+
+**GULP 提特征时不再做几何结构优化**：`--code gulp`（默认）是 GULP 的单点
+`gradient` 计算（`get_feature()`），不调用 `opt()`、不改几何，因此 10 维特征描述
+的就是 MACE 弛豫后的几何，与主程序 `abinitioCode 5` 弛豫后 GP 步的口径一致。
+`--code lammps` 作为备选保留，但要注意它的 LAMMPS 输入在打印能量分量前会跑
+一次 `minimize`，这条路径不会保持 MACE 的几何。GULP 提特征需要工作目录下有
+`reaxff_nn.lib`（三个 `reaxff_nn_{cho,chn,chc}.lib` 氢键库启动时强制重新生成），
+LAMMPS 需要 `ffield`。
+
+MACE 相关参数：`--mace-optimizer`、`--mace-eps`（力收敛阈值 `fmax`）、
+`--mace-max-step`（优化步数）、`--mace-max-move`（单步最大原子位移，FIRE 不用）。
+`--step` 设置 `--c nn` / `--c mtp` 的弛豫步数（以及 `--code lammps` 时 LAMMPS
+提特征的 `minimize` 步数），MACE 弛豫用 `--mace-max-step`；`--n` 是提特征时
+GULP/LAMMPS 的 MPI 核数；`--f` 选特征模式（1 = 原始总能量，2 = 能量项按分子数平均）。
 
 ### `gpevo ei-report`
 

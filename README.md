@@ -367,6 +367,7 @@ gpevo ei-report     # per-generation density evolution + EI convergence (see bel
 gpevo ei-report -p DIR --out PREFIX --trials 300
 gpevo gpt --n 5     # hold out 5 crystals: GP vs DFT density/energy report (see below)
 gpevo gpt -p DIR --n 5
+gpevo calcdata --c mace   # rebuild the training database with MACE relaxation (see below)
 ```
 
 ### `gpevo gpt`
@@ -413,6 +414,47 @@ proxy, not a calibrated posterior sigma; do not compare the numbers directly
 with GP sigmas. Options: `--n`, `--n-estimators`, `--n-jobs` (default `-1`, all
 cores). `rft(path, n, seed, plot, n_estimators, n_jobs, prefix)` is also
 callable from Python.
+
+### `gpevo calcdata`
+
+Rebuilds the training database from a trajectory (`--t`, default
+`structures.traj`): for every frame it relaxes the geometry with the calculator
+chosen by `--c`, recomputes the 10-D ReaxFF feature, and rewrites
+`feature_mlp.csv`, `feature.csv` and `structures_mlp.traj` in the current
+directory. The DFT energy/density of the input frame are kept as the labels in
+`feature.csv`.
+
+`--c mace` relaxes with the MACE potential instead of GULP ReaxFF (`--c nn`,
+the default) or LAMMPS MTP (`--c mtp`):
+
+```bash
+gpevo calcdata -t structures.traj --c mace --code gulp \
+    --mace-eps 0.05 --mace-max-step 100
+```
+
+MACE relaxation uses an ASE `ExpCellFilter` (atoms + cell) with BFGS/LBFGS/FIRE,
+reusing the same calculator as an in-process `abinitioCode 5` run. The potential
+is located in this order: `--mace-model`, `./Specific/mace_pot.model`,
+`../Specific/mace_pot.model`, and the `Specific/mace_pot.model` shipped in the
+repo. `--mace-device` defaults to cuda when available, otherwise cpu.
+
+**The GULP feature path never re-relaxes the geometry:** with `--code gulp`
+(default) the feature is a single-point GULP `gradient` run (`get_feature()`) —
+no `opt()` call, no geometry optimisation — so the 10-D feature describes the
+MACE-relaxed geometry. This is also the convention the GP step uses after an
+`abinitioCode 5` relaxation. `--code lammps` is kept as an alternative, but
+note that its LAMMPS input runs a `minimize` before printing the energy
+components, so the MACE geometry is not preserved on that path. GULP feature
+extraction needs `reaxff_nn.lib` in the working directory (the three
+`reaxff_nn_{cho,chn,chc}.lib` hydrogen-bond libraries are regenerated at
+startup); LAMMPS needs `ffield`.
+
+MACE options: `--mace-optimizer`, `--mace-eps` (force threshold `fmax`),
+`--mace-max-step` (optimizer steps) and `--mace-max-move` (maximum atom step,
+ignored by FIRE). `--step` sets the relaxation steps for `--c nn` / `--c mtp`
+(and the LAMMPS feature `minimize` when `--code lammps`); MACE relaxation uses
+`--mace-max-step`. `--n` is the number of MPI ranks for the feature runs; `--f`
+selects the feature mode (1 = raw, 2 = energy terms averaged per molecule).
 
 ### `gpevo packing`
 
