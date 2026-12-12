@@ -154,12 +154,26 @@ def _build_parser():
     parser_cdata.add_argument("--step", type=int, default=1000,
                               help="MLP optimization steps")
     parser_cdata.add_argument("--c", type=str, default="nn",
-                              help="calculator: nn, mtp")
+                              help="relaxation calculator: nn, mtp, mace")
     parser_cdata.add_argument("--f", type=int, default=1,
                               help="feature mode (1=raw; 2=energy averaged per molecule)")
     parser_cdata.add_argument("--code", type=str, default="gulp",
                               choices=("gulp", "lammps"),
-                              help="feature engine: gulp (default) or lammps")
+                              help="feature engine: gulp (default) or lammps; "
+                                   "features are always single-point")
+    parser_cdata.add_argument("--mace-model", default=None,
+                              help="MACE potential (default: Specific/mace_pot.model)")
+    parser_cdata.add_argument("--mace-device", default=None,
+                              help="MACE device (default: cuda if available, else cpu)")
+    parser_cdata.add_argument("--mace-optimizer", default="bfgs",
+                              choices=("bfgs", "lbfgs", "fire"),
+                              help="ASE optimizer for MACE relaxation")
+    parser_cdata.add_argument("--mace-eps", type=float, default=0.05,
+                              help="MACE force convergence threshold (eV/A)")
+    parser_cdata.add_argument("--mace-max-step", type=int, default=100,
+                              help="maximum MACE optimizer steps")
+    parser_cdata.add_argument("--mace-max-move", type=float, default=0.1,
+                              help="maximum MACE atom step (not used by FIRE)")
 
     parser_add = subparsers.add_parser(
         "add",
@@ -418,7 +432,11 @@ def main(argv=None):
     if args.command == "calcdata":
         from gpevo.uspexkit.core import calcdata
         calcdata(traj=args.t, step=args.step, n=args.n, c=args.c, f=args.f,
-                 code=args.code)
+                 code=args.code, maceModel=args.mace_model,
+                 maceDevice=args.mace_device,
+                 maceOptimizer=args.mace_optimizer, maceEps=args.mace_eps,
+                 maceMaxStep=args.mace_max_step,
+                 maceMaxMove=args.mace_max_move)
         return
     if args.command == "add":
         from gpevo.uspexkit.core import add

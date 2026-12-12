@@ -10,6 +10,9 @@ def __getattr__(name):
     if name == "calcdata":
         from .core import calcdata as _calcdata
         return _calcdata
+    if name == "mace_opt":
+        from .core import mace_opt as _mace_opt
+        return _mace_opt
     if name == "fixbroken":
         from .core import fixbroken as _fixbroken
         return _fixbroken

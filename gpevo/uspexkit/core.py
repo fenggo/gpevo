@@ -607,10 +607,69 @@ def gp(tolerance=0.005,step=1000,n=1,b=1.5,u=0.04,f=1,dat='data',dft=0,den=1.82,
     }
     
 
-def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp'):
-    ''' c: calculator, which mathine learning potential to be used
+def resolve_mace_model(model=None):
+    """Locate the MACE potential for calcdata-style (no ORG) callers.
+
+    Order: explicit *model*, ``Specific/mace_pot.model`` in the working
+    directory, its parent, and finally the copy shipped in the repo's
+    ``Specific/`` directory.
+    """
+    candidates = []
+    if model:
+        candidates.append(str(model))
+    candidates.extend(("Specific/mace_pot.model",
+                       os.path.join("..", "Specific", "mace_pot.model"),
+                       os.path.join(os.path.dirname(__file__), "..", "..",
+                                    "Specific", "mace_pot.model")))
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return os.path.abspath(candidate)
+    raise FileNotFoundError(
+        "MACE potential not found; looked in " + ", ".join(candidates))
+
+
+def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
+             max_step=100, max_move=0.1, pressure=0.0, logfile="aserelax.log"):
+    """Relax one Atoms with MACE (ASE optimizer + cell filter).
+
+    Returns a *copy* of *atoms* at the relaxed geometry.  Feature extraction
+    is deliberately left to the caller (``get_feature`` for GULP) so no
+    additional geometry optimisation happens during feature calculation.
+    """
+    from ase.filters import ExpCellFilter
+    from ase.optimize import BFGS, FIRE, LBFGS
+    from ase.units import GPa
+    from gpevo.FunctionFolder.AbinitCode.Write_MACE import (
+        _mace_calculator, _OPTIMIZERS)
+
+    model_path = resolve_mace_model(model)
+    if device is None:
+        import torch
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    optimizer = str(optimizer).lower()
+    if optimizer not in _OPTIMIZERS:
+        optimizer = "bfgs"
+    opt_cls = {"bfgs": BFGS, "lbfgs": LBFGS, "fire": FIRE}[optimizer]
+
+    atoms = atoms.copy()
+    atoms.calc = _mace_calculator(model_path, device)
+    ucf = ExpCellFilter(atoms, scalar_pressure=float(pressure) * GPa)
+    kwargs = {"logfile": logfile}
+    if opt_cls.__name__ != "FIRE":
+        kwargs["maxstep"] = float(max_move)
+    opt_cls(ucf, **kwargs).run(fmax=float(eps), steps=int(max_step))
+    atoms.calc = None
+    return atoms
+
+
+def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
+             maceModel=None, maceDevice=None, maceOptimizer="bfgs",
+             maceEps=0.05, maceMaxStep=100, maceMaxMove=0.1):
+    ''' c: calculator, which potential relaxes the geometry -- 'nn' (GULP
+        ReaxFF), 'mtp' (LAMMPS MTP) or 'mace' (MACE ASE optimizer)
         f: feature 模式 (1=原始总能量; 2=能量项按分子数平均, 密度除外)
-        code: 特征引擎, 'gulp'(默认) 或 'lammps' '''
+        code: 特征引擎, 'gulp'(默认) 或 'lammps'.  Both compute features as a
+        single point; the geometry is never re-relaxed here.'''
     # generate_hbond_lib() 在 dst 已存在时直接复用，不会检查它是否与当前
     # reaxff_nn.lib / ffield 一致。calcdata 是全量重算，先删掉这三个派生的
     # 氢键 lib，强制按当前力场重新生成，避免用到陈旧参数。
@@ -635,6 +694,10 @@ def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp'):
            atoms = opt(atoms=atoms,step=step,l=1,t=0.000001,n=n, lib='reaxff_nn')
         elif c=='mtp':
            atoms = lammps_opt_mtp(atoms=atoms,step=step,n=n,lib='pot.almtp')
+        elif c=='mace':
+           atoms = mace_opt(atoms, model=maceModel, device=maceDevice,
+                            optimizer=maceOptimizer, eps=maceEps,
+                            max_step=maceMaxStep, max_move=maceMaxMove)
         else:
            raise RuntimeError("Caluclator not supported!") 
         if code == 'lammps':
