@@ -152,6 +152,57 @@ def add(atoms_dft=None,traj='structures.traj',step=1000,tolerance=0.005,i=-1,ncp
             traj.write(atoms=atoms_dft)
 
 
+def read_gulp_structure(path='optimized.structure'):
+    """Read a GULP `dump`-style structure file into an ASE Atoms object.
+
+    This is the on-disk form written by GULP itself and by the in-process MACE
+    relaxation (Write_MACE._write_gulp_like), so the GP feature step can pick
+    up a geometry that was relaxed by a different potential.
+    """
+    from ase import Atoms
+    from ase.geometry import cellpar_to_cell
+
+    symbols, frac, cellpar = [], [], None
+    with open(path, errors="replace") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line:
+                continue
+            lower = line.lower()
+            if cellpar is None and lower.startswith("cell"):
+                # The six cell parameters are on the following numeric line.
+                continue
+            if cellpar is None and len(line.split()) >= 6:
+                nums = [float(x) for x in line.replace(",", " ").split()
+                        if _is_number(x)]
+                if len(nums) >= 6:
+                    cellpar = nums[:6]
+                continue
+            if "core" in lower:
+                parts = line.replace(",", " ").split()
+                idx = parts.index("core") if "core" in parts else -1
+                nums_after = [float(x) for x in parts[idx + 1:] if _is_number(x)]
+                nums = nums_after if len(nums_after) >= 3 else [
+                    float(x) for x in parts if _is_number(x)][:3]
+                if len(nums) >= 3:
+                    symbol = next((p for p in parts if not _is_number(p)
+                                   and p.lower() != "core"), "X")
+                    symbols.append(symbol)
+                    frac.append(nums[:3])
+    if cellpar is None or not symbols or len(symbols) != len(frac):
+        raise ValueError(f"cannot parse GULP structure: {path}")
+    return Atoms(symbols=symbols, scaled_positions=np.asarray(frac, dtype=float),
+                 cell=cellpar_to_cell(np.asarray(cellpar, dtype=float)), pbc=True)
+
+
+def _is_number(text):
+    try:
+        float(text)
+        return True
+    except ValueError:
+        return False
+
+
 def get_feature(atoms,n=1,lib='reaxff_nn'):
     write_gulp_in(atoms,runword='gradient nosymmetry conv qite verb',lib=lib)
     if n==1:
@@ -315,21 +366,41 @@ def gp(tolerance=0.005,step=1000,n=1,b=1.5,u=0.04,f=1,dat='data',dft=0,den=1.82,
        backend="gpytorch",training_iter=200,learning_rate=0.1,log_dir=None,code=3):
     ''' Gaussian Process '''
     if int(code) == 4:
-        # LAMMPS path: the GP step's `input` is already the LAMMPS input
-        # (copied from lammps.in_<step>), with `coo` holding the geometry.
-        atoms = read('coo', format='lammps-data', atom_style='charge')
-        e = get_lammps_energies(n=n, ffield='ffield', log='out-feature')
-        e_cho = get_lammps_hbond_feature(n=n, target='cho')
-        e_chn = get_lammps_hbond_feature(n=n, target='chn')
-        e_chc = get_lammps_hbond_feature(n=n, target='chc')
+        if exists('input'):
+            # LAMMPS relaxation: `input` is already the LAMMPS input
+            # (copied from lammps.in_<step>), with `coo` holding the geometry.
+            atoms = read('coo', format='lammps-data', atom_style='charge')
+            e = get_lammps_energies(n=n, ffield='ffield', log='out-feature')
+            e_cho = get_lammps_hbond_feature(n=n, target='cho')
+            e_chn = get_lammps_hbond_feature(n=n, target='chn')
+            e_chc = get_lammps_hbond_feature(n=n, target='chc')
+        else:
+            # MACE (code 5) relaxation with the LAMMPS feature backend: no
+            # LAMMPS `input`/`coo` was written, so read the relaxed geometry
+            # from GULP-style `optimized.structure` and hand it to LAMMPS.
+            atoms = read_gulp_structure('optimized.structure')
+            e = get_lammps_feature(atoms, n=n, ffield='ffield', step=step)
+            e_cho = get_lammps_hbond_feature(n=n, target='cho',
+                                             atoms=atoms, step=step)
+            e_chn = get_lammps_hbond_feature(n=n, target='chn',
+                                             atoms=atoms, step=step)
+            e_chc = get_lammps_hbond_feature(n=n, target='chc',
+                                             atoms=atoms, step=step)
     else:
-        write_input(inp='inp-grad',keyword='grad conv qiterative verb')
-        run_gulp(n=n,inp='inp-grad')
-        e = get_reax_energy(fo='output')
-        write_output(e=e[0])
-
-        atoms  = read('gulp.cif')
-        # atoms  = opt(atoms=atoms,step=step,l=1,t=0.000001,n=ncpu, lib='reaxff_nn')
+        if exists('input'):
+            # A GULP relaxation wrote `input` with the optimised geometry.
+            write_input(inp='inp-grad',keyword='grad conv qiterative verb')
+            run_gulp(n=n,inp='inp-grad')
+            e = get_reax_energy(fo='output')
+            write_output(e=e[0])
+            atoms = read('gulp.cif')
+        else:
+            # A code-5 (MACE) relaxation writes no GULP `input`; its relaxed
+            # geometry lives in `optimized.structure`.  Compute the ReaxFF
+            # feature with a single-point GULP run only -- never re-relax the
+            # geometry here (opt() is deliberately not called).
+            atoms = read_gulp_structure('optimized.structure')
+            e = get_feature(atoms, n=n, lib='reaxff_nn')
         e_cho = get_hbond_feature(atoms,n=n,elements='H core C core O core')
         e_chn = get_hbond_feature(atoms,n=n,elements='H core C core N core')
         e_chc = get_hbond_feature(atoms,n=n,elements='H core C core C core')

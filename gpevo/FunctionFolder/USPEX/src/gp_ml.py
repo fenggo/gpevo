@@ -12,7 +12,9 @@ of a shell command.  Two call sites are covered:
   ``Individuals.traj`` for every structure it writes to gatheredPOSCARS.
 
 Both are configured from INPUT.txt: ``1 : gp`` (switch), ``data : <dir>`` and
-``den : <density>``.
+``den : <density>``.  After a MACE relaxation (abinitioCode 5), the 10-D
+ReaxFF feature is built by GULP (single point, no re-relaxation) by default;
+``4 : gpFeatureCode`` switches it to LAMMPS.
 
 gp() reads and writes relative paths (``gulp.cif``, ``output``, ``geometry``,
 ``gp.csv``, ``../<dat>/feature_mlp.csv``), so it must run with the CalcFold
@@ -297,12 +299,23 @@ def gp_feature_code(ORG):
     """abinitioCode used by the GP step to compute the 10-D ReaxFF feature.
 
     code 5 (MACE) relaxes in-process but the ReaxFF energy decomposition that
-    makes up the feature only exists for GULP (3) / LAMMPS (4), so a MACE
-    relaxation falls back to LAMMPS for the feature step.
+    makes up the feature only exists for GULP (3) / LAMMPS (4).  INPUT
+    ``gpFeatureCode`` picks the backend (3 = GULP by default, 4 = LAMMPS); the
+    GULP path is a single-point calculation on the MACE-relaxed geometry, with
+    no further geometry optimisation.  Codes 3/4 keep their own backend.
     """
     codes = getattr(ORG, "abinitioCode", None) or [3]
     last = int(codes[-1])
-    return 4 if last == 5 else last
+    if last != 5:
+        return last
+    token = getattr(ORG, "gpFeatureCode", 3)
+    if isinstance(token, str):
+        token = {"gulp": 3, "lammps": 4}.get(token.strip().lower(), token)
+    try:
+        value = int(token)
+    except (TypeError, ValueError):
+        value = 3
+    return value if value in (3, 4) else 3
 
 
 def run_gp(ORG, cwd=None, id_=None):
