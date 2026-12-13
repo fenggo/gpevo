@@ -203,18 +203,18 @@ def output_table_header(gp=0):
          "Origin"           # 4-9    data column 7-17
          "     "            # 10-14
          "Composition"      # 15-25  data column 18-32
-         " "                # 26
-         "Enthalpy(eV)"     # 27-38  data values end at 42
-         " "                # 39
-         "Volume(A^3)"      # 40-50  data values end at 51
-         " "                # 51
-         "KPOINTS"          # 52-58  data column 54-62
-         " "                # 59
-         "SYMMETRY"         # 60-67  data column 63-65
-         " ")               # 68     gap before the GP columns
+         "   "              # 26-28  gap matching output_row's two spaces
+         "Enthalpy(eV)"     # 29-40  data values end at 44
+         " "                # 41
+         "Volume(A^3)"      # 42-52  data values end at 53
+         " "                # 53
+         "KPOINTS"          # 54-60  data column 56-64
+         " "                # 61
+         "SYMMETRY"         # 62-69  data column 65-67
+         " ")               # 70     gap before the GP columns
     if gp:
         from gpevo.FunctionFolder.USPEX.src.gp_ml import GP_OUTPUT_HEADER
-        h += GP_OUTPUT_HEADER       # 69-122, same 12/10/12/10/10 split as the data
+        h += GP_OUTPUT_HEADER       # 71-124, same 12/10/12/10/10 split as the data
     return h
 
 
@@ -243,7 +243,7 @@ def output_row(s, fallback=0, gp=0):
     return (
         f"{_individual_id(s, fallback):4d}" + " " * 3
         + f"{origin:<11s}"
-        + f"{_composition(s):<15s}"
+        + f"{_composition(s):<15s}" + "  "
         + f"{enth:10.3f} "
         + volume_s + "  "
         + f"{_kpoints(s):<9s}"
