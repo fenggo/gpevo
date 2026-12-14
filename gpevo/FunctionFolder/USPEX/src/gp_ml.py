@@ -1331,7 +1331,7 @@ def _loo_rmses(data_dir):
     ``LOO RMSE: n/a`` -- the hat-matrix identity is sklearn-only.
     """
     try:
-        from sklearn.preprocessing import StandardScaler
+        from gpevo.uspexkit.utils import NumpyStandardScaler
 
         feature = np.loadtxt(os.path.join(data_dir, "feature_mlp.csv"),
                              delimiter=",", skiprows=1)
@@ -1345,7 +1345,7 @@ def _loo_rmses(data_dir):
         models = _cached_models(data_dir)
         if models is None:
             return None
-        X = StandardScaler().fit_transform(feature[:rows])
+        X = NumpyStandardScaler().fit_transform(feature[:rows])
         return tuple(_loo_rmse(model) for model, _ in
                      zip(models, (labels[:rows, -1], labels[:rows, 1])))
     except Exception:

@@ -37,7 +37,7 @@ import tempfile
 
 import numpy as np
 from ase.io.trajectory import Trajectory
-from sklearn.preprocessing import StandardScaler
+from gpevo.uspexkit.utils import NumpyStandardScaler
 
 from gpevo.inputparser import InputParser
 from gpevo.uspexkit.core import load_gaussian_process, _gp_predict
@@ -129,7 +129,7 @@ def prepare_holdout(path, n, seed):
 
     # Fit the scaler on the training rows only -- fitting it on all rows would
     # leak the held-out feature statistics into the evaluation.
-    scaler = StandardScaler().fit(X_raw[mask])
+    scaler = NumpyStandardScaler().fit(X_raw[mask])
     return {
         "data_dir": data_dir,
         "n_rows": n_rows,

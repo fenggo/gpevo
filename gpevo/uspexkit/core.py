@@ -6,7 +6,6 @@ import numpy as np
 from os import getcwd, chdir, mkdir, listdir
 from os.path import exists
 
-from sklearn import preprocessing
 from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import (RBF,DotProduct, WhiteKernel,
                                               ConstantKernel as C,RationalQuadratic,
@@ -21,7 +20,8 @@ from irff.md.gulp import opt,get_reax_energy,write_gulp_in
 from .utils import (read_individuals, search_structure,generate_hbond_lib,
                             write_input,run_gulp, # add_structure,
                             lammps_opt_mtp,
-                            write_output,write_geometry)
+                            write_output,write_geometry,
+                            NumpyStandardScaler)
 from pymatgen.io.ase import AseAtomsAdaptor
 from gpevo.runtime import RESIDUAL_CUT
 # from irff.md.lammps import writeLammpsData,writeLammpsIn,get_lammps_thermal,lammpstraj_to_ase
@@ -434,7 +434,7 @@ def gp(tolerance=0.005,step=1000,n=1,b=1.5,u=0.04,f=1,dat='data',dft=0,den=1.82,
     e_mean = np.mean(data[:,1])
     e_scaler= e_mean - np.mean(y_eng)
 
-    scaler = preprocessing.StandardScaler().fit(X_raw)
+    scaler = NumpyStandardScaler().fit(X_raw)
     X      = scaler.transform(X_raw)
     # Residual in the ORIGINAL feature space (§2.3 reverted); X_ is the
     # standardised query row the GP predict() consumes.
@@ -1013,7 +1013,7 @@ def predict_from_feature(feature, data_dir, backend="gpytorch", home=None):
         data = np.loadtxt(os.path.join(data_dir, "feature_mlp.csv"),
                           delimiter=",", skiprows=1)
         X_raw = data[:, 1:]
-        scaler = preprocessing.StandardScaler().fit(X_raw)
+        scaler = NumpyStandardScaler().fit(X_raw)
     except Exception:
         return None
     X_ = scaler.transform(np.asarray(feature, dtype=float).reshape(1, -1))
@@ -1168,7 +1168,7 @@ def pred(t="Individuals.traj", g=None, gen=None, f=1, den=1.88, ids=None,x=-1,
     D     = X_raw
     y     = data_[:, -1]
     y_eng = data_[:, 1]
-    scaler = preprocessing.StandardScaler().fit(X_raw)
+    scaler = NumpyStandardScaler().fit(X_raw)
     X      = scaler.transform(X_raw)
     gpr_energy, gpr_density = load_gaussian_process(
         X, y, y_eng, backend=backend, training_iter=training_iter,

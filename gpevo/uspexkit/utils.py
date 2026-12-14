@@ -10,6 +10,41 @@ from irff.md.gulp import write_gulp_in
 from irff.md.lammps import writeLammpsData,writeLammpsIn,lammpstraj_to_ase
 
 
+class NumpyStandardScaler:
+    """Drop-in ``sklearn.preprocessing.StandardScaler`` for gpevo's usage.
+
+    Only dense ``fit`` / ``transform`` / ``fit_transform`` (no sample weights,
+    no partial_fit) are needed.  The arithmetic mirrors sklearn 1.5.1 exactly:
+    mean and population variance along axis 0, with its
+    ``_is_constant_feature`` error bound deciding which stds become 1.0
+    (a tiny-but-real variance is kept, not collapsed).  Kept here so the GP
+    feature standardisation no longer depends on scikit-learn being installed.
+    """
+
+    def fit(self, X, y=None):
+        X = np.asarray(X, dtype=np.float64)
+        self.mean_ = X.mean(axis=0)
+        var = X.var(axis=0)                      # ddof=0, like sklearn
+        eps = np.finfo(np.float64).eps
+        n = X.shape[0]
+        # sklearn.preprocessing._data._is_constant_feature: the variance
+        # error bound of the 2-pass algorithm.  Using a plain scale < 10*eps
+        # here would wrongly flatten near-constant (but informative) columns.
+        upper_bound = n * eps * var + (n * self.mean_ * eps) ** 2
+        constant = var <= upper_bound
+        scale = np.sqrt(var)
+        scale[constant] = 1.0
+        self.scale_ = scale
+        return self
+
+    def transform(self, X):
+        X = np.asarray(X, dtype=np.float64)
+        return (X - self.mean_) / self.scale_
+
+    def fit_transform(self, X, y=None):
+        return self.fit(X).transform(X)
+
+
 class Stack:
     def __init__(self, entry=None):
         self.entry = entry if entry is not None else []
