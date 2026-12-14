@@ -136,6 +136,7 @@ ei        : mode          % ei | random | uncertainty
 2         : nboot         % 训练集为空时首批打标签的结构数（默认 2，需 ≥2）
 1         : cache         % 1（默认）= pred 复用 GP 步已算出的 10 维特征；0 = 每个晶体重算
 1         : explore       % 1（默认）= 完整 EI；0 = 去掉 σ·φ(Z) 项，只按提升量排序
+1         : gpstart       % 从第几代开始用 GP 预测排序（默认 1）；之前用 MLP 力场值排序，且不启动 GP/主动学习
 gpytorch  : gpbackend     % GP 训练后端：gpytorch（默认）| sklearn（MATLAB 对拍用）
 200       : gpiter        % 每次重启的 L-BFGS 最大迭代数（仅 gpytorch）
 0.1       : gplr          % L-BFGS 学习率（仅 gpytorch）
@@ -159,6 +160,12 @@ explore : 0 后
 ```
 
 代价是失去探索：训练库很久没有新区域时，σ 大的晶体不再被优先采样，模型可能收敛到一个局部区域。想保留探索就保持 `1`，或改用 `mode : uncertainty`（那本来就是纯 σ 排序，是另一回事）。`mode` 标签会打印成 `EI (no exploration)` 以示区别。
+
+#### `gpstart : N` —— 推迟 GP 排序与主动学习
+
+在 `1 : gp` 下，fitness 通常用 GP 预测排序（optType 1 用 `energy_gp`、optType 11 用 `density_gp`、optType 12 两者都用），EI→DFT→重训闭环每代都跑。`gpstart : N`（默认 `1`，即原有行为）让第 N 代之前继续用**力场/MLP 焓值与几何密度**排序，而且**整个 GP 闭环在此之前都不启动**：不跑每结构的 GP 评估、不做 EI 选点、不打 DFT 标签、不重训模型——训练库从第 N 代起才开始增长。
+
+这道门由 `CalcFitness_310`（fitness）、`gp_active_learning` 和 `submitJob` 的 GP 步共用，三者不会不一致。它只作用于 optType 1/11/12；optType 13 的 fitness **就是** GP 残差（没有 MLP 对应物），不受影响；闭环启用后的 EI 选点逻辑也不变。
 
 #### 重启时会重读 INPUT.txt
 

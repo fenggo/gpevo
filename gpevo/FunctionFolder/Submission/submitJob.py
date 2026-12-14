@@ -36,9 +36,15 @@ def _code_exec_line(ORG, code, step):
     step = int(step)
     # The GP evaluation step has no commandExecutable entry of its own; on a
     # scheduler it still has to run as a command on the compute node.
-    from gpevo.FunctionFolder.USPEX.src.gp_ml import is_gp_step
+    from gpevo.FunctionFolder.USPEX.src.gp_ml import (
+        gp_fitness_enabled, is_gp_step)
 
     if is_gp_step(ORG, step):
+        # `gpstart : N` delays the whole GP loop: before generation N no
+        # prediction is needed (fitness stays on the force-field values), so
+        # do not even submit the per-structure gp command.
+        if not gp_fitness_enabled(ORG, G.get("POP_STRUC")):
+            return ":"
         from gpevo.FunctionFolder.USPEX.src.gp_ml import (
             _ncpu, gp_feature, gp_feature_code)
 
@@ -271,10 +277,14 @@ def _submit_nonparallel(ind_no, step, code, how_come):
     # `1 : gp` appends a GP evaluation step after the relaxations; it runs
     # uspexkit.gp(...) in-process instead of an external command.
     from gpevo.FunctionFolder.USPEX.src.gp_ml import (
-        apply_gp_metrics, gp_db_ready, gp_db_unavailable, is_gp_step, run_gp,
+        apply_gp_metrics, gp_db_ready, gp_db_unavailable, gp_fitness_enabled,
+        is_gp_step, run_gp,
     )
 
     if is_gp_step(ORG, step):
+        if not gp_fitness_enabled(ORG, G["POP_STRUC"]):
+            # gpstart : N — the GP loop is dormant in this generation.
+            return 100
         # gp() returns its metrics; storing them on the structure replaces the
         # old round-trip through CalcFold1/gp.csv.  Nothing can be fitted until
         # the training set is seeded at the end of a generation, so skip it

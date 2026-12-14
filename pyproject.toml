@@ -17,10 +17,15 @@ dependencies = [
     "scipy>=1.7",
     "networkx>=2.6",
     "spglib>=2.0",
-    # uspexkit (vendored under gpevo.uspexkit) runtime deps
+    # uspexkit (vendored under gpevo.uspexkit) runtime deps.
+    # Required even though GPyTorch is the DEFAULT GP backend: StandardScaler
+    # is shared by gp/pred/calc regardless of backend (core.py:437/1016/1171),
+    # the sklearn kernels are built unconditionally in load_gaussian_process,
+    # and `gpbackend : sklearn` (MATLAB parity) plus the gpt/rft tools need it.
     "scikit-learn>=1.0",
-    # imported directly in core.py/gpt.py to pin BLAS threads around GPR fit
-    # and predict (also a scikit-learn dependency, listed here explicitly)
+    # No production import remains; kept because tests/test_gpt.py imports it
+    # to pin BLAS threads.  The old note about core.py/gpt.py importing it was
+    # stale after those thread-limit calls were removed.
     "threadpoolctl>=2.0",
     "ase>=3.22",
     "irff",
@@ -31,8 +36,10 @@ dependencies = [
 dev = [
     "pytest>=7.0",
 ]
-# Optional GP training backend.  sklearn stays the default (see INPUT.txt
-# gpbackend); torch is only pulled in when this extra is installed.
+# GP training backend: GPyTorch is the DEFAULT (INPUT `gpbackend`, see
+# createORGDefault.py:72 and gp_ml.py:257); this extra pulls in the torch
+# stack.  scikit-learn stays a required dependency for the reasons above and
+# for `gpbackend : sklearn` parity runs, not because it is the default.
 gpytorch = [
     "gpytorch>=1.11",
 ]

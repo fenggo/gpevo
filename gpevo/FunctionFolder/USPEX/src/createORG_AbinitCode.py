@@ -16,7 +16,7 @@ from gpevo.FunctionFolder.USPEX.src.gp_ml import csv_rows
 # Options of the GP block; `gp` is the switch, the rest only matter when it is on.
 _GP_OPTIONS = ("gp", "ncpu", "data", "den", "u", "k", "mode", "nboot",
                "cache", "explore", "gpbackend", "gpiter", "gplr", "gpplot",
-               "f", "feature", "fakerescut")
+               "gpstart", "f", "feature", "fakerescut")
 
 
 def _nonempty_block(lines):
@@ -286,6 +286,15 @@ def createORG_AbinitCode(inputFile):
             ORG.gpExplore = 1 if int(float(raw)) != 0 else 0
         except ValueError:
             pass
+    # First generation that ranks on GP predictions.  Earlier generations
+    # keep the force-field (MLP) values and the active-learning loop is off.
+    raw = p.option("gpstart")
+    if raw is not None:
+        try:
+            ORG.gpStartGen = max(1, int(float(raw)))
+        except ValueError:
+            from gpevo.log_utils import console_print
+            console_print(f"  Warning: invalid gpstart {raw!r}, using 1")
     raw = p.option("gpplot")
     ORG.gpPlot = 0                  # off unless `1 : gpplot` is written
     if raw is not None:

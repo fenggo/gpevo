@@ -259,11 +259,16 @@ def test_code_exec_line_uses_vendored_cli(monkeypatch):
 
     monkeypatch.setattr(gp_ml, "is_gp_step", lambda ORG, step: True)
     monkeypatch.setattr(gp_ml, "_ncpu", lambda ORG: 24)
+    from gpevo.runtime import G, struct
+
     org = createORGDefault()
+    org.gp = 1                      # GP step only runs when the switch is on
     org.gpBackend = "gpytorch"
     org.gpTrainingIter = 50
     org.gpLr = 0.05
     org.resFolder = "/tmp/results9"
+    # gpstart defaults to 1, so the GP command is emitted from gen 1 on.
+    monkeypatch.setitem(G, "POP_STRUC", struct(generation=1))
 
     line = submitJob._code_exec_line(org, None, 1)
     assert line.startswith("python -m gpevo.uspexkit.cli gp ")

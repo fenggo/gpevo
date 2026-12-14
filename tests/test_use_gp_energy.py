@@ -34,13 +34,14 @@ def _individual(enthalpy=-100.0, energy_gp=None):
     return s
 
 
-def _run(monkeypatch, org, individuals):
+def _run(monkeypatch, org, individuals, generation=1):
     # Keep the unit under test on CalcFitness itself: the active-learning
     # wrapper and the generation plot are exercised by other suites.
+    # generation=1 is the first real generation (gpstart defaults to 1).
     monkeypatch.setattr(_cf, "gp_active_learning", lambda ORG, POP, f: f)
     monkeypatch.setitem(G, "ORG_STRUC", org)
     monkeypatch.setitem(G, "POP_STRUC", struct(
-        generation=0, POPULATION=individuals))
+        generation=generation, POPULATION=individuals))
     return CalcFitness_310()
 
 

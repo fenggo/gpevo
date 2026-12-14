@@ -755,6 +755,22 @@ def gp_enabled(ORG):
     return int(getattr(ORG, "gp", 0) or 0) == 1
 
 
+def gp_fitness_enabled(ORG, POP):
+    """True when this generation ranks on GP predictions.
+
+    INPUT ``gpstart : N`` (default 1) delays the GP: before generation N the
+    search ranks on the force-field (MLP) enthalpy/density and the active
+    learning loop stays dormant.  ``gp_fitness_enabled`` is the single gate
+    used by fitness, the EI loop and the per-structure GP step, so they can
+    never disagree about whether a generation is GP-enabled.
+    """
+    if not gp_enabled(ORG):
+        return False
+    start = int(getattr(ORG, "gpStartGen", 1) or 1)
+    generation = int(getattr(POP, "generation", 0) or 0)
+    return generation >= start
+
+
 def sync_ffield_json(ORG):
     """Keep ``<home>/Specific/ffield.json`` in sync with the GP data copy.
 
@@ -1424,7 +1440,7 @@ def gp_active_learning(ORG, POP, fitness):
     the learning-curve line is printed on every exit path, including the gates
     that return early without labelling anything.
     """
-    if not gp_enabled(ORG):
+    if not gp_fitness_enabled(ORG, POP):
         return fitness
     _, _res_folder, data_dir = gp_data_paths(ORG)
     rows_before = _db_rows(data_dir)
@@ -1437,7 +1453,7 @@ def gp_active_learning(ORG, POP, fitness):
 def _gp_active_learning(ORG, POP, fitness):
     """Body of :func:`gp_active_learning` (see its docstring)."""
     fitness = np.asarray(fitness, dtype=float)
-    if not gp_enabled(ORG):
+    if not gp_fitness_enabled(ORG, POP):
         return fitness
     valid = [i for i in range(len(POP.POPULATION)) if fitness[i] < 100000]
     if not valid:

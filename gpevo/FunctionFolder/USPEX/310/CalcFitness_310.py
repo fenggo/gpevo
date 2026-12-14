@@ -10,7 +10,7 @@ from gpevo.log_utils import console_print
 from gpevo.matrix import det
 from gpevo.FunctionFolder.sys.elementMass import calc_density
 from gpevo.FunctionFolder.USPEX.src.gp_ml import (
-    gp_active_learning, gp_enabled,
+    gp_active_learning, gp_enabled, gp_fitness_enabled,
     opt12_energy_reference, opt12_energy_weight, opt12_fitness,
 )
 from gpevo.FunctionFolder.USPEX.src.residual_check import mark_fake_residual
@@ -336,9 +336,14 @@ def CalcFitness_310():
     weighted13 = 0
     fallback13 = 0
     w_e13, w_v13, w_c13, w13 = _opt_type_13_weights(ORG)
+    # INPUT `gpstart : N`: generations before N rank on the force-field
+    # (MLP) values, even though `1 : gp` is set.  One shared gate for optType
+    # 1/11/12; optType 13 keeps using its GP residual regardless (there is no
+    # MLP counterpart for a distance-to-dataset fitness).
+    gp_sort = gp_fitness_enabled(ORG, POP)
     # optType 12 + `1 : gp` uses a relative-energy fitness; resolve the
     # baseline/weight once per generation instead of once per individual.
-    opt12_gp = gp_enabled(ORG) and int(getattr(ORG, "optType", 1) or 1) == 12
+    opt12_gp = gp_sort and int(getattr(ORG, "optType", 1) or 1) == 12
     eref12 = opt12_energy_reference(ORG) if opt12_gp else None
     w12 = opt12_energy_weight(ORG) if opt12_gp else None
     if opt12_gp:
@@ -371,20 +376,21 @@ def CalcFitness_310():
             # optType 11 has the equivalent use_gp_density in its own branch.
             # Enthalpies itself stays untouched: it is still used for the
             # failed-structure check below.
-            if gp_enabled(ORG):
+            if gp_sort:
                 enthalpy = use_gp_energy(s, enthalpy)
             fitness[i] = enthalpy / factor
         elif ORG.optType == 11:                              # density
             volume = det(np.asarray(s.LATTICE).reshape(3, 3))
             density = calc_density(s.numIons, ORG.atomType, volume)
-            density = use_gp_density(s, density)
+            if gp_sort:
+                density = use_gp_density(s, density)
             fitness[i] = -1.0 * float(density if density is not None else 0.0)
         elif ORG.optType == 12:                              # weighted (E-Eref)/factor - density
             volume = det(np.asarray(s.LATTICE).reshape(3, 3))
             density = calc_density(s.numIons, ORG.atomType, volume)
             density = float(density if density is not None else 0.0)
-            if gp_enabled(ORG):
-                # With `1 : gp` both terms are GP predictions.  The energy is
+            if gp_sort:
+                # From gpstart on, both terms are GP predictions.  The energy is
                 # a DFT total energy (not the force-field enthalpy), so use
                 # the relative form E - eref with the configurable weight to
                 # keep it comparable with the density term.
@@ -509,7 +515,7 @@ def CalcFitness_310():
     # writes gp_status_history.csv and prints the terminal status report.
     # Before the training set is seeded there is nothing to draw and
     # plot_gp_generation says so and returns.
-    if int(getattr(POP, "generation", 0)) >= 1 and gp_enabled(ORG):
+    if gp_sort:
         try:
             from gpevo.FunctionFolder.USPEX.src.gp_plot import plot_gp_generation
             plot_gp_generation(ORG, POP, fitness)

@@ -138,6 +138,7 @@ ei        : mode          % ei | random | uncertainty
 2         : nboot         % structures labelled in the first batch when the training set is empty (default 2, must be ≥2)
 1         : cache         % 1 (default) = pred reuses the 10-D feature already computed in the GP step; 0 = recompute per crystal
 1         : explore       % 1 (default) = full EI; 0 = drop the σ·φ(Z) term and rank by improvement alone
+1         : gpstart       % first generation that ranks on GP predictions (default 1); earlier generations use MLP values and skip the GP loop
 gpytorch  : gpbackend     % GP training backend: gpytorch (default) | sklearn (MATLAB parity)
 200       : gpiter        % max L-BFGS iterations per restart (gpytorch only)
 0.1       : gplr          % L-BFGS learning rate (gpytorch only)
@@ -171,6 +172,12 @@ with explore : 0
 ```
 
 The price is losing exploration: when the training database has had no new region for a long time, high-σ crystals are no longer sampled preferentially and the model may converge to a local region. To keep exploration, leave it at `1`, or switch to `mode : uncertainty` (which is pure σ ranking — a different thing). The `mode` label is printed as `EI (no exploration)` to mark the difference.
+
+#### `gpstart : N` — delaying GP ranking and active learning
+
+With `1 : gp`, fitness normally ranks on GP predictions (`energy_gp` for optType 1, `density_gp` for optType 11, both for optType 12) and the EI→DFT→retrain loop runs every generation. `gpstart : N` (default `1`, i.e. the historical behaviour) keeps the force-field/MLP enthalpy and geometric density as the ranking values until generation N, and **the whole GP loop is dormant before N**: no per-structure GP evaluation, no EI picks, no DFT labelling, no retraining. The database therefore starts growing at generation N.
+
+The gate is shared by `CalcFitness_310` (fitness), `gp_active_learning` and the GP step in `submitJob`, so they never disagree. It only affects optType 1/11/12; optType 13's fitness *is* the GP residual (there is no MLP counterpart) and is unchanged, as is the EI selection logic once the loop is active.
 
 #### INPUT.txt is re-read on restart
 

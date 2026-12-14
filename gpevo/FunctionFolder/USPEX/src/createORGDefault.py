@@ -60,6 +60,10 @@ def createORGDefault():
     # Gaussian-process (uspexkit gp) options: `1 : gp`, `24 : ncpu`,
     # `data : data`, `den : 1.8`, `0.04 : u`, `2 : k`, `ei : mode`
     ORG.gp = 0
+    # INPUT `gpstart`: first generation that uses GP predictions to rank.
+    # Before it the search ranks on force-field (MLP) values and the whole GP
+    # active-learning loop stays dormant.  1 = current behaviour (from gen 1).
+    ORG.gpStartGen = 1
     ORG.gpData = "data"
     ORG.gpDen = 0.0
     ORG.gpFeature = 1       # INPUT `f` / `feature`: feature-vector type for gp()/pred()
