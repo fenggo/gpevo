@@ -137,37 +137,46 @@ def test_active_learning_not_called_before_start(monkeypatch):
     assert len(calls) == 1
 
 
-# ── per-structure GP step skipped before N ──────────────────────────────
+# ── GP predictions still computed before N (just not used for ranking) ───
 
-def test_code_exec_line_skips_gp_before_start(monkeypatch):
+def test_code_exec_line_emits_gp_before_start(monkeypatch):
     from gpevo.FunctionFolder.Submission import submitJob
     import gpevo.FunctionFolder.USPEX.src.gp_ml as gp_ml
 
     monkeypatch.setattr(gp_ml, "is_gp_step", lambda ORG, step: True)
-    monkeypatch.setitem(G, "POP_STRUC", struct(generation=2))
-    assert submitJob._code_exec_line(_org(), 3, 3) == ":"
-
-    monkeypatch.setitem(G, "POP_STRUC", struct(generation=3))
     full_org = createORGDefault()
     full_org.gp = 1
     full_org.gpStartGen = 3
-    line = submitJob._code_exec_line(full_org, 3, 3)
-    assert "uspexkit.cli gp" in line
+    # gen 2 < gpstart, yet the prediction command must still be emitted.
+    monkeypatch.setitem(G, "POP_STRUC", struct(generation=2))
+    assert "uspexkit.cli gp" in submitJob._code_exec_line(full_org, 3, 3)
+
+    monkeypatch.setitem(G, "POP_STRUC", struct(generation=3))
+    assert "uspexkit.cli gp" in submitJob._code_exec_line(full_org, 3, 3)
 
 
-def test_submit_nonparallel_skips_gp_before_start(monkeypatch):
+def test_submit_nonparallel_still_predicts_before_start(monkeypatch):
     from gpevo.FunctionFolder.Submission import submitJob
     import gpevo.FunctionFolder.USPEX.src.gp_ml as gp_ml
 
     monkeypatch.setattr(gp_ml, "is_gp_step", lambda ORG, step: True)
+    monkeypatch.setattr(gp_ml, "gp_db_ready", lambda ORG: True)
+    calls = []
+    monkeypatch.setattr(gp_ml, "run_gp",
+                        lambda ORG, cwd=None, id_=None: (
+                            calls.append(("gp", id_)) or {"density_gp": 1.8}))
+    monkeypatch.setattr(gp_ml, "apply_gp_metrics",
+                        lambda s, result: calls.append(("apply", result)))
     org = _org()
     org.commandExecutable = [""]
     monkeypatch.setitem(G, "ORG_STRUC", org)
     monkeypatch.setitem(G, "POP_STRUC", struct(
         generation=2, bodyCount=1, POPULATION=[struct(Folder=1, Step=1)]))
-    called = []
+    external = []
     monkeypatch.setattr(submitJob.subprocess, "run",
-                        lambda *a, **k: called.append(1))
+                        lambda *a, **k: external.append(1))
 
     assert submitJob._submit_nonparallel(0, 1, 3, "Random") == 100
-    assert not called
+    assert ("gp", 2) in calls
+    assert any(c[0] == "apply" for c in calls)
+    assert not external

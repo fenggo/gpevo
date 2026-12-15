@@ -515,7 +515,7 @@ def CalcFitness_310():
     # writes gp_status_history.csv and prints the terminal status report.
     # Before the training set is seeded there is nothing to draw and
     # plot_gp_generation says so and returns.
-    if gp_sort:
+    if int(getattr(POP, "generation", 0)) >= 1 and gp_enabled(ORG):
         try:
             from gpevo.FunctionFolder.USPEX.src.gp_plot import plot_gp_generation
             plot_gp_generation(ORG, POP, fitness)

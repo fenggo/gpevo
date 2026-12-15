@@ -758,11 +758,11 @@ def gp_enabled(ORG):
 def gp_fitness_enabled(ORG, POP):
     """True when this generation ranks on GP predictions.
 
-    INPUT ``gpstart : N`` (default 1) delays the GP: before generation N the
-    search ranks on the force-field (MLP) enthalpy/density and the active
-    learning loop stays dormant.  ``gp_fitness_enabled`` is the single gate
-    used by fitness, the EI loop and the per-structure GP step, so they can
-    never disagree about whether a generation is GP-enabled.
+    INPUT ``gpstart : N`` (default 1) delays GP *ranking*: before generation N
+    the search ranks on the force-field (MLP) enthalpy/density and the active
+    learning loop (EI -> DFT -> retrain) stays dormant.  GP predictions are
+    still computed for every structure from generation 1 on -- this gate only
+    controls whether they drive fitness, not whether the GP step runs.
     """
     if not gp_enabled(ORG):
         return False
