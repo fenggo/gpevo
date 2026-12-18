@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "GPEvo"
 version = "0.1.0"
-description = "GPEvo: Python port of the USPEX-GP 310 molecular-crystal evolutionary search with GP-guided active learning"
+description = "GPEvo: Python port of the molecular-crystal evolutionary search with GP-guided active learning"
 readme = "README.md"
 requires-python = ">=3.9"
 license = {text = "MIT"}

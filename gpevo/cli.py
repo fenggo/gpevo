@@ -14,7 +14,7 @@ import argparse
 def _build_parser():
     parser = argparse.ArgumentParser(
         prog="gpevo",
-        description="GPEvo: Python port of the USPEX-GP 310 molecular-crystal "
+        description="GPEvo: Python code of the GP-guided molecular-crystal "
                     "evolutionary search.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
