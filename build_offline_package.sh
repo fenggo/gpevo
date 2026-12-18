@@ -186,6 +186,17 @@ for d in openmpi pmix; do
         || die "missing OpenMPI plugins: $OPENMPI_DIR/lib/$d/*.so"
 done
 
+# Compatibility links at the add-on root.  A stale OPAL_PREFIX=<root> left by
+# an older env.sh would otherwise make MPI look for help files and plugins at
+# <root>/share|lib/openmpi; these links make that work too.  They are ONLY
+# subdirectories (no libc.so.6), so conda Python's RPATH=$ORIGIN/../lib stays
+# safe — it only sees an empty lib dir plus these plugin symlinks.
+mkdir -p "$STAGE/share" "$STAGE/lib"
+for d in openmpi pmix; do
+    ln -sfn "gpevo-mpi/share/$d" "$STAGE/share/$d"
+    ln -sfn "gpevo-mpi/lib/$d" "$STAGE/lib/$d"
+done
+
 # <name> -> wrapper around <name>.bin.  Derive the .bin name from argv[0] so
 # the mpirun/mpiexec symlinks keep working (they resolve to orterun.bin).
 for b in gulp siesta orterun orted; do
@@ -200,7 +211,7 @@ for b in gulp siesta orterun orted; do
 # libtinfo.so.6 sitting on LD_LIBRARY_PATH cannot produce a warning here.
 HERE="\$(cd "\$(dirname "\$(readlink -f "\$0" 2>/dev/null || echo "\$0")")" && pwd)"
 # Let OpenMPI find its bundled share/openmpi even if env.sh was not sourced.
-export OPAL_PREFIX="\${OPAL_PREFIX:-\$HERE/../gpevo-mpi}"
+export OPAL_PREFIX="\$HERE/../gpevo-mpi"
 exec "\$HERE/../gpevo-mpi/lib/ld-linux-x86-64.so.2" \
     --library-path "\$HERE/../gpevo-mpi/lib" \
     "\$HERE/\${0##*/}.bin" "\$@"
@@ -241,7 +252,7 @@ if [ -n "${LD_LIBRARY_PATH:-}" ]; then
     fi
     unset _gpevo_clean _gpevo_p _gpevo_ifs
 fi
-export OPAL_PREFIX="${OPAL_PREFIX:-$HERE/gpevo-mpi}"
+export OPAL_PREFIX="$HERE/gpevo-mpi"
 export PATH="$HERE/bin${PATH:+:$PATH}"
 if [ -n "$1" ] && [ -x "$1/bin/python" ]; then
     export PATH="$1/bin:$PATH"
