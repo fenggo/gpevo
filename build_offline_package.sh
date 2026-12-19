@@ -109,7 +109,12 @@ log "Building tools add-on"
 STAGE="$(mktemp -d)"
 MERGE="$(mktemp -d)"   # staging for the combined two-subdir bundle
 trap 'rm -rf "$STAGE" "$MERGE"' EXIT
-mkdir -p "$STAGE/bin" "$STAGE/lib" "$STAGE/share"
+# glibc/math libs go in a SEPARATE dir, not <addon>/lib: OpenMPI derives its
+# libdir from OPAL_PREFIX and injects "<addon>/lib" into every child process's
+# LD_LIBRARY_PATH.  A glibc-2.38 libc.so.6 sitting there would then be loaded
+# by the target's OLD /bin/sh -> "GLIBC_2.35 not found" for every subprocess.
+GLIBCLIB="$STAGE/glibc-lib"
+mkdir -p "$STAGE/bin" "$STAGE/lib" "$STAGE/share" "$GLIBCLIB"
 
 # The real ELFs are stored as <name>.bin; <name> is a wrapper that launches
 # them through the bundled glibc-2.38 loader.  This makes binaries built on
@@ -133,22 +138,17 @@ ln -sf orterun.bin "$STAGE/bin/mpiexec.bin"
 ls "$OPENMPI_DIR"/lib/*.so* >/dev/null 2>&1 || die "missing MPI libs in $OPENMPI_DIR/lib"
 cp -a "$OPENMPI_DIR"/lib/*.so* "$STAGE/lib/"
 
-# Bundled glibc 2.38 dynamic loader + core libs.
+# Bundled glibc 2.38 dynamic loader + core libs, and the Fortran/math runtime
+# the target's older copies lack (GLIBC_2.35 nodes).  All in glibc-lib/ so
+# MPI's child LD_LIBRARY_PATH injection never sees a libc.
 GLIBC_SYSLIB="${GLIBC_SYSLIB:-/lib/x86_64-linux-gnu}"
-for n in ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2; do
-    [ -e "$GLIBC_SYSLIB/$n" ] || die "missing glibc file: $GLIBC_SYSLIB/$n"
-    cp -a "$GLIBC_SYSLIB/$n" "$STAGE/lib/$n"
-done
-
-# Fortran/math runtime from the build machine: the target's older copies lack
-# GLIBC_2.35 version nodes, so siesta.bin fails with
-# "libmvec.so.1: version GLIBC_2.35 not found" even though libc is bundled.
-for n in libmvec.so.1 libgfortran.so.5 libgcc_s.so.1; do
+for n in ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2 \
+         libmvec.so.1 libgfortran.so.5 libgcc_s.so.1; do
     src="$GLIBC_SYSLIB/$n"
-    [ -e "$src" ] || die "missing math lib: $src"
-    cp -a "$src" "$STAGE/lib/$n"
+    [ -e "$src" ] || die "missing glibc/math file: $src"
+    cp -a "$src" "$GLIBCLIB/$n"
     target="$(readlink "$src" || true)"
-    [ -n "$target" ] && cp -a "$GLIBC_SYSLIB/$target" "$STAGE/lib/$target"
+    [ -n "$target" ] && cp -a "$GLIBC_SYSLIB/$target" "$GLIBCLIB/$target"
 done
 
 # OpenMPI runtime data (help files, MCA param sets) and MCA plugins.  Without
@@ -167,15 +167,16 @@ done
 for b in gulp siesta orterun orted; do
     cat > "$STAGE/bin/$b" <<EOF
 #!/bin/sh
-# Run the bundled ELF through its own glibc loader: --library-path replaces the
-# loader search path, so all bundled libs (glibc, MPI, Fortran/math) come from
-# ../lib, never from the target's older system lib.  /bin/sh is dash, which
-# does not link libtinfo (unlike bash, which warns on an unversioned libtinfo).
+# Run the bundled ELF through its own glibc loader.  --library-path lists
+# glibc-lib first (glibc + Fortran/math) then lib (OpenMPI).  MPI injects only
+# ../lib into child LD_LIBRARY_PATH, so children never see the bundled libc.
+# /bin/sh is dash, which does not link libtinfo (unlike bash).
 HERE="\$(cd "\$(dirname "\$(readlink -f "\$0" 2>/dev/null || echo "\$0")")" && pwd)"
 export OPAL_PREFIX="\$HERE/.."
 export OMPI_ALLOW_RUN_AS_ROOT=1
 export OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
-exec "\$HERE/../lib/ld-linux-x86-64.so.2" --library-path "\$HERE/../lib" \
+exec "\$HERE/../glibc-lib/ld-linux-x86-64.so.2" \
+    --library-path "\$HERE/../glibc-lib:\$HERE/../lib" \
     "\$HERE/\${0##*/}.bin" "\$@"
 EOF
     chmod 755 "$STAGE/bin/$b"
@@ -187,16 +188,19 @@ cat > "$STAGE/env.sh" <<'EOF'
 # Usage:  source <tools-addon>/env.sh /path/to/main-gpevo-env
 # The second argument is required to put gpevo's bin/ on PATH.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Never add $HERE/lib to LD_LIBRARY_PATH: it holds glibc-2.38 libc.so.6 and
-# would be loaded through the target's OLD system loader by every program.
-# The wrappers pass --library-path themselves; conda's Python uses RPATH.
-# Scrub stale entries left by an older env.sh as a safety net.
+# Never add our lib dirs to LD_LIBRARY_PATH: glibc-lib holds glibc-2.38
+# libc.so.6 and would be loaded through the target's OLD system loader by
+# every program (MPI also injects $HERE/lib into child LD_LIBRARY_PATH, which
+# is why libc must NOT live there).  Wrappers pass --library-path themselves;
+# conda's Python uses RPATH.  Scrub stale entries as a safety net.
 if [ -n "${LD_LIBRARY_PATH:-}" ]; then
     _gpevo_clean=""
     _gpevo_ifs="$IFS"; IFS=:
     for _gpevo_p in $LD_LIBRARY_PATH; do
         case "$_gpevo_p" in
-            "$HERE/lib"|"$HERE/lib/"|"$HERE/bin/../lib"|"$HERE/bin/../lib/") ;;
+            "$HERE/lib"|"$HERE/lib/"|"$HERE/bin/../lib"|"$HERE/bin/../lib/"|\
+            "$HERE/glibc-lib"|"$HERE/glibc-lib/"|\
+            "$HERE/bin/../glibc-lib"|"$HERE/bin/../glibc-lib/") ;;
             *) [ -z "$_gpevo_clean" ] && _gpevo_clean="$_gpevo_p" \
                || _gpevo_clean="$_gpevo_clean:$_gpevo_p" ;;
         esac
@@ -227,17 +231,19 @@ cat > "$STAGE/README.md" <<'EOF'
 The binaries were built against glibc 2.38 and need GLIBC_2.34/2.38 symbols
 an older target (e.g. 2.28-2.32) cannot supply.  `bin/gulp` etc. are wrappers
 that start the real ELF (`<name>.bin`) through the bundled glibc-2.38 loader
-using `--library-path <addon>/lib`.  No patchelf, no recompile, no system
-OpenMPI install on the target.
+using `--library-path <addon>/glibc-lib:<addon>/lib`.  No patchelf, no recompile,
+no system OpenMPI install on the target.  glibc/math libs are in a SEPARATE
+`glibc-lib/` because OpenMPI injects `<addon>/lib` into every child process's
+LD_LIBRARY_PATH; putting libc there would break /bin/sh on an old-glibc host.
 
 ## Contents
 
 - bin/gulp, bin/siesta — wrappers; real ELFs are bin/gulp.bin, bin/siesta.bin
 - bin/mpirun, bin/mpiexec, bin/orted, bin/orterun — wrappers + matching *.bin
-- lib/ld-linux-x86-64.so.2, libc.so.6, libm.so.6 (+ libpthread/libdl stubs)
-- lib/libmvec.so.1, libgfortran.so.5, libgcc_s.so.1 — build-machine copies;
-  the target's older ones lack GLIBC_2.35 symbols
-- lib/libmpi*.so, libopen-*.so — all OpenMPI shared libs
+- glibc-lib/ld-linux-x86-64.so.2, libc.so.6, libm.so.6 (+ libpthread/libdl)
+- glibc-lib/libmvec.so.1, libgfortran.so.5, libgcc_s.so.1 — build-machine
+  copies; the target's older ones lack GLIBC_2.35 symbols
+- lib/libmpi*.so, libopen-*.so — all OpenMPI shared libs (no libc here!)
 - lib/openmpi/*.so, lib/pmix/*.so — MCA plugins (without these, MPI_Init fails
   with "opal_shmem_base_select failed" or "no-plugins")
 - share/openmpi/, share/pmix/ — help/param files; OPAL_PREFIX = <addon>
