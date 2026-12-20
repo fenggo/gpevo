@@ -64,6 +64,31 @@ def Random_Init_310(good_pop, num_mols0, nsym=0):
                 for i in range(3):
                     lat1[i, :] = lat1[i, :] / split_into[i]
 
+        # PyXtal generator (INPUT `generator : pyxtal`).  It produces the
+        # complete molecular crystal, so the USPEX symope/GetOrientation path
+        # below is skipped.  Failure semantics match the legacy `err_n == 1`
+        # branch: a group PyXtal cannot build is dropped (P1 is kept).
+        if (str(getattr(ORG, "randomGenerator", "uspex")).lower() == "pyxtal"
+                and 1 <= nsym <= 230):
+            pyxtal_random = _im("gpevo.FunctionFolder.USPEX.310.pyxtal_random")
+            err_n, pyx_pop = pyxtal_random.generate_pyxtal_310(
+                nsym, num_mols, lat1, center_min)
+            if err_n == 1:
+                if 1 < nsym < len(ORG.nsym):
+                    ORG.nsym[nsym] = 0
+                    G["ORG_STRUC"] = ORG
+                new_sym = 1
+                continue
+            if pyx_pop is None:
+                # geometry check failed -- bad_sym was already incremented;
+                # retry (possibly with a different group after 5 failures).
+                continue
+            console_print(
+                f"Molecular Crystal {good_pop + 1} built with the "
+                f"symmetry group {nsym} ({spaceGroups(nsym)}) [PyXtal]"
+            )
+            return good_pop + 1, pyx_pop, nsym
+
         # Symmetry-aware random site generation
         prev_cwd = os.getcwd()
         try:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from gpevo.runtime import G
 from gpevo.inputparser import InputParser
+from gpevo.log_utils import console_print
 
 # Highest space group number that can be requested.
 NSYM_MAX = 230
@@ -53,6 +54,19 @@ def createORG_Symmetry(inputFile):
     if raw is None:
         raw = 0 if ORG.dimension in (0, 2, -3) else 1
     ORG.doSpaceGroup = int(float(raw))
+
+    # Random crystal generator: `generator : pyxtal` switches to PyXtal;
+    # anything else keeps the USPEX random_cell_mol path (the default).
+    raw = p.option("generator")
+    if raw is not None:
+        token = str(raw).strip().lower()
+        if token in ("pyxtal", "uspex"):
+            ORG.randomGenerator = token
+        else:
+            console_print("  Warning: generator must be pyxtal or uspex; "
+                          f"got {raw!r}, using uspex")
+            ORG.randomGenerator = "uspex"
+
     raw = p.scalar("symmetrize")
     if raw is not None:
         ORG.symmetrize = int(float(raw))

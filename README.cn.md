@@ -31,7 +31,7 @@
 
 - **分子晶体进化搜索（310）**：heredity / random / softmutation / permutation / latmutation / rotmutation 全部遗传算子 + 精英保留，与 MATLAB 版同一套流程；另含一个可选的 **swarm 算子**（分子感知刚体移动，见 [swarm 算子](#swarm-算子可选)）。
 - **GP 主动学习**：每个结构经 `uspexkit.gp()` 预测密度/能量与不确定度；训练集**自动生长**——第一代结束时用参考方法给最优的若干个结构打标签建立数据库，之后每代按 EI（或不确定度/随机）选 top-K 打标签追加进训练集、失效模型缓存后重训、重预测，再回写适应度。
-- **对称性与随机结构生成**：230 个空间群的 Wyckoff 展开，`random_cell_mol` 的 Cython 移植（`pip install .` 时自动编译）。
+- **对称性与随机结构生成**：230 个空间群的 Wyckoff 展开，`random_cell_mol` 的 Cython 移植（`pip install .` 时自动编译）。也可在 INPUT 里设 `generator : pyxtal` 改用 PyXtal 生成随机结构（可选依赖，`pip install gpevo[pyxtal]`），见下文。
 - **分子合法性检查**：`newMolCheck` 的原子对距离扫描也有 Cython 内核（`molcheck_cy.pyx`），8 分子体系约 85× 加速；扩展未编译时自动回退到纯 numpy 实现。
 - **集群提交**：本地子进程与远程调度器两条路径，MPI 环境变量自动处理。
 - **GP 训练集自举**：不需要预先准备 `feature_mlp.csv` / `feature.csv` / `structures.traj`，空目录（甚至不存在的目录）会在第一代结束时自动建起来。
@@ -464,6 +464,20 @@ MACE 参数含义相同。特征仍是上面的 GULP 单点计算。需要 `irff
 - `IRFF` 能量含原子参考 `zpe` 偏移，绝对能量与 GULP ReaxFF 不同；同一 code
   内排序不受影响，跨 code 1/3/5 比较会有常量偏移。
 - irff 的 ReaxFF-nn 块覆盖 C/H/O/N；其它元素会静默降级成普通 ReaxFF（会打警告）。
+
+### PyXtal 随机生成器（`generator : pyxtal`）
+
+随机结构默认由 USPEX 的 `random_cell_mol` 路径生成（`generator : uspex`）。在 INPUT 中设置：
+
+```
+generator : pyxtal
+```
+
+后，gpevo 改用 PyXtal 的 `molecular_crystal` 构建每个随机分子晶体：选空间群、生成完整晶胞和分子，再用与 USPEX 路径相同的 `distanceCheck` / `newMolCheck` 校验。PyXtal 是**可选**依赖（`pip install gpevo[pyxtal]` 或 `pip install pyxtal`）；没装它时默认 USPEX 路径不受影响。
+
+保留 USPEX 的失败语义：PyXtal 生成不了某个空间群的结构（`valid == False` 或异常）时，该群从候选池摘除（`ORG.nsym[sg] = 0`）——但 sg 1（P1）永不摘除，避免候选池清空。几何检查失败（原子过近或分子重叠）只重试、不摘 group；连续 5 次几何失败后重选 group；总尝试 200 次后放弃，和 USPEX 路径一致。
+
+可复现性：PyXtal 0.6.7 会保存 `seed` 参数但不会用它重置 RNG，生成过程继承进程级 NumPy 随机流。要复现 PyXtal 运行请在 INPUT 里设 `fixRndSeed`（启动时给全局 RNG 播种）。
 
 ### `gpevo ei-report`
 

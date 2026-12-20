@@ -43,6 +43,11 @@ dev = [
 gpytorch = [
     "gpytorch>=1.11",
 ]
+# Optional random-crystal generator selected by INPUT `generator : pyxtal`.
+# The default `generator : uspex` path needs no extra dependency.
+pyxtal = [
+    "pyxtal>=0.6.7",
+]
 
 [project.scripts]
 # 发行名是 GPEvo；命令按 CLI 惯例保持小写。

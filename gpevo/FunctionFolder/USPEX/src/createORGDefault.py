@@ -172,6 +172,7 @@ def createORGDefault():
     ORG.valences = []          # per-species formal valences (soft modes)
     ORG.NvalElectrons = []     # per-species valence electron counts (soft modes)
     ORG.nsym = []
+    ORG.randomGenerator = "uspex"   # random crystal generator: uspex | pyxtal
     ORG.resFolder = ""
     ORG.pickedUP = 0
     ORG.weight = []

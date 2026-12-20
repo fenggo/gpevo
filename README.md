@@ -33,7 +33,7 @@
 
 - **Molecular-crystal evolutionary search (310)**: all the variation operators — heredity / random / softmutation / permutation / latmutation / rotmutation — plus elitism, following the same pipeline as the MATLAB version; also an optional **swarm operator** (molecule-aware rigid-body moves, see [swarm operator](#swarm-operator-optional)).
 - **GP active learning**: every structure gets density/energy predictions and uncertainties from `uspexkit.gp()`; the training set **grows automatically** — at the end of generation 1 the best few structures are labelled by the reference method to build the database, and from then on each generation picks top-K by EI (or uncertainty / random), labels them and appends them to the training set, invalidates the model cache, retrains, re-predicts, and writes the new fitness back.
-- **Symmetry and random structure generation**: Wyckoff expansions for all 230 space groups, with a Cython port of `random_cell_mol` (compiled automatically by `pip install .`).
+- **Symmetry and random structure generation**: Wyckoff expansions for all 230 space groups, with a Cython port of `random_cell_mol` (compiled automatically by `pip install .`). Alternatively set `generator : pyxtal` in INPUT to use PyXtal as the random generator (optional dependency, `pip install gpevo[pyxtal]`); see below.
 - **Molecule validity checks**: `newMolCheck`'s atom-pair distance scan also has a Cython kernel (`molcheck_cy.pyx`), about 85× faster on an 8-molecule system; it falls back to a pure-numpy implementation when the extension is not built.
 - **Cluster submission**: two paths, local subprocesses and remote schedulers, with MPI environment variables handled automatically.
 - **GP training-set bootstrap**: no need to prepare `feature_mlp.csv` / `feature.csv` / `structures.traj` up front — an empty (or even non-existent) directory is created automatically at the end of generation 1.
@@ -518,6 +518,35 @@ GULP calculation on the relaxed geometry; `gpFeatureCode` selects that backend
   mixing codes 1/3/5 across generations inherits a constant offset.
 - irff's ReaxFF-nn block covers C/H/O/N; for other species it silently falls
   back to plain ReaxFF (a warning is printed).
+
+### PyXtal random generator (`generator : pyxtal`)
+
+By default random structures are built by the USPEX `random_cell_mol` path
+(`generator : uspex`). Setting:
+
+```
+generator : pyxtal
+```
+
+makes gpevo build each random molecular crystal with PyXtal's
+`molecular_crystal` instead: it picks a space group, generates the full cell
+and molecules, then validates with the same `distanceCheck` / `newMolCheck` as
+the USPEX path. PyXtal is an **optional** dependency (`pip install gpevo[pyxtal]`
+or `pip install pyxtal`); without it the default USPEX path is unaffected.
+
+The USPEX failure semantics are preserved: if PyXtal cannot build a structure
+for a space group (`valid == False` or an exception), that group is removed
+from the candidate pool (`ORG.nsym[sg] = 0`) — except sg 1 (P1), which is never
+removed so the pool cannot empty. Geometry-check failures (too close atoms or
+overlapping molecules) only retry with a new group attempt and do **not** drop
+the group. After 5 consecutive geometry failures the group is re-picked; after
+200 total attempts structure generation gives up, exactly as in the USPEX
+path.
+
+Reproducibility: PyXtal 0.6.7 stores the `seed` argument but does not use it to
+reset its RNG, so generation inherits the process-wide NumPy RNG. Set
+`fixRndSeed` in INPUT (which seeds the global stream at startup) to reproduce a
+PyXtal run.
 
 ### `gpevo packing`
 
