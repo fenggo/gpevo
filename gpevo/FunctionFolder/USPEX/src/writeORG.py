@@ -16,11 +16,11 @@ from gpevo.FunctionFolder.sys.alignLine import alignLine
 # abinitioCode -> label, as writeORG.m:199-234.
 ABINITIO_CODES = {
     0: " no relaxation",
-    1: "     VASP     ",
+    1: "  ReaxFF-nn   ",
     2: "    SIESTA    ",
     3: "     GULP     ",
     4: "    LAMMPS    ",
-    5: " Neu Network  ",
+    5: "     MACE     ",
     6: "   DMACRYS    ",
     7: "    CP2K      ",
     8: "    PWSCF     ",

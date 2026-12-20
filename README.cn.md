@@ -391,7 +391,7 @@ LAMMPS MTP（`--c mtp`）：
 
 ```bash
 gpevo calcdata -t structures.traj --c mace --code gulp \
-    --mace-eps 0.05 --mace-max-step 100
+    --mace-eps 0.05 --mace-max-step 500
 ```
 
 MACE 弛豫用 ASE `ExpCellFilter`（原子 + 晶格联合优化）配 BFGS/LBFGS/FIRE，
@@ -413,6 +413,57 @@ MACE 相关参数：`--mace-optimizer`、`--mace-eps`（力收敛阈值 `fmax`�
 `--step` 设置 `--c nn` / `--c mtp` 的弛豫步数（以及 `--code lammps` 时 LAMMPS
 提特征的 `minimize` 步数），MACE 弛豫用 `--mace-max-step`；`--n` 是提特征时
 GULP/LAMMPS 的 MPI 核数；`--f` 选特征模式（1 = 原始总能量，2 = 能量项按分子数平均）。
+
+`--c irff` 则用 I-ReaxFF 原生 ASE calculator（`irff.irff.IRFF`）弛豫：ReaxFF-nn
+解析力/应力，不需要 GULP 可执行文件、不提交外部作业：
+
+```bash
+gpevo calcdata -t structures.traj --c irff --code gulp \
+    --irff-eps 0.05 --irff-max-step 500
+```
+
+它和 MACE 一样用 `ExpCellFilter` + BFGS/LBFGS/FIRE。势文件查找顺序：
+`--irff-libfile`、`./Specific/ffield.json`、`../Specific/ffield.json`、
+仓库自带的 `Specific/ffield.json`。`--irff-nn 0` 改用普通 ReaxFF；
+`--irff-optimizer` / `--irff-eps` / `--irff-max-step` / `--irff-max-move` 与
+MACE 参数含义相同。特征仍是上面的 GULP 单点计算。需要 `irff` 包
+（`pip install irff`）；缺它时只有 `--c irff` 和 `abinitioCode 1` 会失败，
+其余路径不受影响。
+
+#### 主程序里的进程内弛豫（`abinitioCode 1` / `5`）
+
+设 `abinitioCode 1` 后，每个弛豫步都用同一个 `irff` ASE calculator 在进程内
+跑 ReaxFF-nn：
+
+```
+% abinitioCode
+1
+% ENDabinit
+```
+
+可选 INPUT 参数（省略则取默认值）：
+
+| 参数 | 默认 | 含义 |
+|---|---|---|
+| `irffLibfile` | `Specific/ffield.json` | 势文件；相对路径按 `<home>/Specific/` 解析并复制到 CalcFold，绝对路径优先 |
+| `irffNN` | `1` | `1` = ReaxFF-nn，`0` = 普通 ReaxFF |
+| `irffOptimizer` | `bfgs` | `bfgs` / `lbfgs` / `fire` |
+| `irffEps` | `0.05` | 力收敛阈值 `fmax`（eV/Å） |
+| `irffMaxStep` | `500` | 最大优化步数 |
+| `irffMaxMove` | `0.1` | 单步最大原子位移（FIRE 不用） |
+
+弛豫写出和 code 5（MACE）一样的 GULP 风格 `optimized.structure` + `output`，
+现有 `Read_GULP` 路径和 GP 步无需改动。进程内弛豫后，10 维 ReaxFF 特征是在
+弛豫几何上做 **GULP 单点**计算；`gpFeatureCode` 选后端（同 code 5：`3` = GULP
+默认，`4` = LAMMPS）。注意：
+
+- 用 `whichCluster 0`（非并行）。code 1/5 不发外部作业命令，但进程内跳过的
+  逻辑只在这个平台上完整。
+- `OUTPUT.txt` 里 code 1 显示为 `ReaxFF-nn`。标签仅用于展示（保持 14 字符
+  宽以对齐 K-resolution 列），不影响分派。
+- `IRFF` 能量含原子参考 `zpe` 偏移，绝对能量与 GULP ReaxFF 不同；同一 code
+  内排序不受影响，跨 code 1/3/5 比较会有常量偏移。
+- irff 的 ReaxFF-nn 块覆盖 C/H/O/N；其它元素会静默降级成普通 ReaxFF（会打警告）。
 
 ### `gpevo ei-report`
 

@@ -188,7 +188,7 @@ def _uspexkit_func(name):
         return None
     func = getattr(_core, name, None)
     if func is None:
-        # Names __init__.py maps to other modules (denevo, smd, md2pdf).
+        # Names __init__.py maps to other modules (denevo, smd).
         from gpevo import uspexkit as _pkg
         func = getattr(_pkg, name, None)
     if func is None:
@@ -298,15 +298,16 @@ def gp_feature(ORG):
 def gp_feature_code(ORG):
     """abinitioCode used by the GP step to compute the 10-D ReaxFF feature.
 
-    code 5 (MACE) relaxes in-process but the ReaxFF energy decomposition that
-    makes up the feature only exists for GULP (3) / LAMMPS (4).  INPUT
-    ``gpFeatureCode`` picks the backend (3 = GULP by default, 4 = LAMMPS); the
-    GULP path is a single-point calculation on the MACE-relaxed geometry, with
-    no further geometry optimisation.  Codes 3/4 keep their own backend.
+    codes 1 (ReaxFF-nn) and 5 (MACE) relax in-process but the ReaxFF energy
+    decomposition that makes up the feature only exists for GULP (3) /
+    LAMMPS (4).  INPUT ``gpFeatureCode`` picks the backend (3 = GULP by
+    default, 4 = LAMMPS); the GULP path is a single-point calculation on the
+    relaxed geometry, with no further geometry optimisation.  Codes 3/4 keep
+    their own backend.
     """
     codes = getattr(ORG, "abinitioCode", None) or [3]
     last = int(codes[-1])
-    if last != 5:
+    if last not in (1, 5):
         return last
     token = getattr(ORG, "gpFeatureCode", 3)
     if isinstance(token, str):

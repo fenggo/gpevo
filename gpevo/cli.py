@@ -154,7 +154,7 @@ def _build_parser():
     parser_cdata.add_argument("--step", type=int, default=1000,
                               help="MLP optimization steps")
     parser_cdata.add_argument("--c", type=str, default="nn",
-                              help="relaxation calculator: nn, mtp, mace")
+                              help="relaxation calculator: nn, mtp, mace, irff")
     parser_cdata.add_argument("--f", type=int, default=1,
                               help="feature mode (1=raw; 2=energy averaged per molecule)")
     parser_cdata.add_argument("--code", type=str, default="gulp",
@@ -170,10 +170,23 @@ def _build_parser():
                               help="ASE optimizer for MACE relaxation")
     parser_cdata.add_argument("--mace-eps", type=float, default=0.05,
                               help="MACE force convergence threshold (eV/A)")
-    parser_cdata.add_argument("--mace-max-step", type=int, default=100,
+    parser_cdata.add_argument("--mace-max-step", type=int, default=500,
                               help="maximum MACE optimizer steps")
     parser_cdata.add_argument("--mace-max-move", type=float, default=0.1,
                               help="maximum MACE atom step (not used by FIRE)")
+    parser_cdata.add_argument("--irff-libfile", default=None,
+                              help="ReaxFF potential (default: Specific/ffield.json)")
+    parser_cdata.add_argument("--irff-nn", type=int, choices=(0, 1), default=None,
+                              help="1=ReaxFF-nn (default), 0=plain ReaxFF")
+    parser_cdata.add_argument("--irff-optimizer", default="bfgs",
+                              choices=("bfgs", "lbfgs", "fire"),
+                              help="ASE optimizer for ReaxFF-nn relaxation")
+    parser_cdata.add_argument("--irff-eps", type=float, default=0.05,
+                              help="ReaxFF-nn force convergence threshold (eV/A)")
+    parser_cdata.add_argument("--irff-max-step", type=int, default=500,
+                              help="maximum ReaxFF-nn optimizer steps")
+    parser_cdata.add_argument("--irff-max-move", type=float, default=0.1,
+                              help="maximum ReaxFF-nn atom step (not used by FIRE)")
 
     parser_add = subparsers.add_parser(
         "add",
@@ -436,7 +449,11 @@ def main(argv=None):
                  maceDevice=args.mace_device,
                  maceOptimizer=args.mace_optimizer, maceEps=args.mace_eps,
                  maceMaxStep=args.mace_max_step,
-                 maceMaxMove=args.mace_max_move)
+                 maceMaxMove=args.mace_max_move,
+                 irffLibfile=args.irff_libfile, irffNN=args.irff_nn,
+                 irffOptimizer=args.irff_optimizer, irffEps=args.irff_eps,
+                 irffMaxStep=args.irff_max_step,
+                 irffMaxMove=args.irff_max_move)
         return
     if args.command == "add":
         from gpevo.uspexkit.core import add

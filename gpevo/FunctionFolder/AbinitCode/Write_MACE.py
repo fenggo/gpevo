@@ -107,7 +107,7 @@ def run_mace_relax(ind_no):
         console_print(f"  Warning: unknown maceOptimizer {optimizer!r}, using bfgs")
         optimizer = "bfgs"
     eps = float(getattr(ORG, "maceEps", 0.05))
-    max_step = int(getattr(ORG, "maceMaxStep", 100))
+    max_step = int(getattr(ORG, "maceMaxStep", 500))
     max_move = float(getattr(ORG, "maceMaxMove", 0.1))
     pressure = float(getattr(ORG, "ExternalPressure", 0.0) or 0.0)
 

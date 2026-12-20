@@ -375,9 +375,10 @@ def gp(tolerance=0.005,step=1000,n=1,b=1.5,u=0.04,f=1,dat='data',dft=0,den=1.82,
             e_chn = get_lammps_hbond_feature(n=n, target='chn')
             e_chc = get_lammps_hbond_feature(n=n, target='chc')
         else:
-            # MACE (code 5) relaxation with the LAMMPS feature backend: no
-            # LAMMPS `input`/`coo` was written, so read the relaxed geometry
-            # from GULP-style `optimized.structure` and hand it to LAMMPS.
+            # In-process relaxation (code 1 ReaxFF-nn / code 5 MACE) with the
+            # LAMMPS feature backend: no LAMMPS `input`/`coo` was written, so
+            # read the relaxed geometry from GULP-style `optimized.structure`
+            # and hand it to LAMMPS.
             atoms = read_gulp_structure('optimized.structure')
             e = get_lammps_feature(atoms, n=n, ffield='ffield', step=step)
             e_cho = get_lammps_hbond_feature(n=n, target='cho',
@@ -395,10 +396,11 @@ def gp(tolerance=0.005,step=1000,n=1,b=1.5,u=0.04,f=1,dat='data',dft=0,den=1.82,
             write_output(e=e[0])
             atoms = read('gulp.cif')
         else:
-            # A code-5 (MACE) relaxation writes no GULP `input`; its relaxed
-            # geometry lives in `optimized.structure`.  Compute the ReaxFF
-            # feature with a single-point GULP run only -- never re-relax the
-            # geometry here (opt() is deliberately not called).
+            # An in-process relaxation (code 1 ReaxFF-nn / code 5 MACE) writes
+            # no GULP `input`; its relaxed geometry lives in
+            # `optimized.structure`.  Compute the ReaxFF feature with a
+            # single-point GULP run only -- never re-relax the geometry here
+            # (opt() is deliberately not called).
             atoms = read_gulp_structure('optimized.structure')
             e = get_feature(atoms, n=n, lib='reaxff_nn')
         e_cho = get_hbond_feature(atoms,n=n,elements='H core C core O core')
@@ -628,8 +630,29 @@ def resolve_mace_model(model=None):
         "MACE potential not found; looked in " + ", ".join(candidates))
 
 
+def resolve_irff_libfile(libfile=None):
+    """Locate the ReaxFF(-nn) potential for calcdata-style (no ORG) callers.
+
+    Order: explicit *libfile*, ``Specific/ffield.json`` in the working
+    directory, its parent, and finally the copy shipped in the repo's
+    ``Specific/`` directory.
+    """
+    candidates = []
+    if libfile:
+        candidates.append(str(libfile))
+    candidates.extend(("Specific/ffield.json",
+                       os.path.join("..", "Specific", "ffield.json"),
+                       os.path.join(os.path.dirname(__file__), "..", "..",
+                                    "Specific", "ffield.json")))
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return os.path.abspath(candidate)
+    raise FileNotFoundError(
+        "ReaxFF potential not found; looked in " + ", ".join(candidates))
+
+
 def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
-             max_step=100, max_move=0.1, pressure=0.0, logfile="aserelax.log"):
+             max_step=500, max_move=0.1, pressure=0.0, logfile="aserelax.log"):
     """Relax one Atoms with MACE (ASE optimizer + cell filter).
 
     Returns a *copy* of *atoms* at the relaxed geometry.  Feature extraction
@@ -662,11 +685,47 @@ def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
     return atoms
 
 
+def irff_opt(atoms, libfile=None, nn=None, optimizer="bfgs", eps=0.05,
+             max_step=500, max_move=0.1, pressure=0.0,
+             logfile="aserelax.log"):
+    """Relax one Atoms with ReaxFF-nn (irff ASE calculator + cell filter).
+
+    Returns a *copy* of *atoms* at the relaxed geometry, like ``mace_opt``.
+    Feature extraction is deliberately left to the caller so no additional
+    geometry optimisation happens during feature calculation.
+    """
+    from ase.filters import ExpCellFilter
+    from ase.optimize import BFGS, FIRE, LBFGS
+    from ase.units import GPa
+    from gpevo.FunctionFolder.AbinitCode.Write_IRFF import (
+        _irff_calculator, _OPTIMIZERS)
+
+    path = resolve_irff_libfile(libfile)
+    use_nn = True if nn is None else bool(nn)
+    optimizer = str(optimizer).lower()
+    if optimizer not in _OPTIMIZERS:
+        optimizer = "bfgs"
+    opt_cls = {"bfgs": BFGS, "lbfgs": LBFGS, "fire": FIRE}[optimizer]
+
+    atoms = atoms.copy()
+    atoms.calc = _irff_calculator(path, nn=use_nn)
+    ucf = ExpCellFilter(atoms, scalar_pressure=float(pressure) * GPa)
+    kwargs = {"logfile": logfile}
+    if opt_cls.__name__ != "FIRE":
+        kwargs["maxstep"] = float(max_move)
+    opt_cls(ucf, **kwargs).run(fmax=float(eps), steps=int(max_step))
+    atoms.calc = None
+    return atoms
+
+
 def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
              maceModel=None, maceDevice=None, maceOptimizer="bfgs",
-             maceEps=0.05, maceMaxStep=100, maceMaxMove=0.1):
+             maceEps=0.05, maceMaxStep=500, maceMaxMove=0.1,
+             irffLibfile=None, irffNN=None, irffOptimizer="bfgs",
+             irffEps=0.05, irffMaxStep=500, irffMaxMove=0.1):
     ''' c: calculator, which potential relaxes the geometry -- 'nn' (GULP
-        ReaxFF), 'mtp' (LAMMPS MTP) or 'mace' (MACE ASE optimizer)
+        ReaxFF), 'mtp' (LAMMPS MTP), 'mace' (MACE ASE optimizer) or 'irff'
+        (ReaxFF-nn via the irff ASE calculator)
         f: feature 模式 (1=原始总能量; 2=能量项按分子数平均, 密度除外)
         code: 特征引擎, 'gulp'(默认) 或 'lammps'.  Both compute features as a
         single point; the geometry is never re-relaxed here.'''
@@ -698,6 +757,10 @@ def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
            atoms = mace_opt(atoms, model=maceModel, device=maceDevice,
                             optimizer=maceOptimizer, eps=maceEps,
                             max_step=maceMaxStep, max_move=maceMaxMove)
+        elif c=='irff':
+           atoms = irff_opt(atoms, libfile=irffLibfile, nn=irffNN,
+                            optimizer=irffOptimizer, eps=irffEps,
+                            max_step=irffMaxStep, max_move=irffMaxMove)
         else:
            raise RuntimeError("Caluclator not supported!") 
         if code == 'lammps':

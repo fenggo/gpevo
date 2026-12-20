@@ -58,12 +58,15 @@ def _code_exec_line(ORG, code, step):
                 f"--lr={getattr(ORG, 'gpLr', 0.1)} "
                 f"--res-folder={getattr(ORG, 'resFolder', '') or ''} "
                 f"--code={gp_feature_code(ORG)}")
+    # codes 1 (ReaxFF-nn) and 5 (MACE) relax in-process on nonparallel
+    # platforms; never emit a scheduler command for them.
+    if code in (1, 5):
+        return ""
     cmd = ORG.commandExecutable[step - 1] if len(ORG.commandExecutable) >= step else ""
     cmd = str(cmd or "")
     # codes 3 (GULP) and 4 (LAMMPS) deliberately fall through to INPUT.txt's
     # commandExecutable so their scheduler commands stay configurable.
     mapping = {
-        1: "mpirun.lsf vasp-vdw",
         9: "mpirun.lsf aims.x > FHI_output",
         11: "RunCASTEP.sh -np 8 cstp >> log",
         13: "MOPAC2012.exe input.mop",
@@ -297,9 +300,9 @@ def _submit_nonparallel(ind_no, step, code, how_come):
             gp_db_unavailable(ORG, getattr(G["POP_STRUC"], "generation", 0))
         return 100
 
-    if code == 5:
-        # MACE relaxation already ran in-process from Write_AbinitCode
-        # (CalcFoldN, before this call); there is no external command.
+    if code in (1, 5):
+        # ReaxFF-nn (1) / MACE (5) relaxation already ran in-process from
+        # Write_AbinitCode (CalcFoldN, before this call); no external command.
         return 100
 
     # print(f"  Running in CalcFold{s.Folder}: {cmd}")

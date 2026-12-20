@@ -13,6 +13,9 @@ def __getattr__(name):
     if name == "mace_opt":
         from .core import mace_opt as _mace_opt
         return _mace_opt
+    if name == "irff_opt":
+        from .core import irff_opt as _irff_opt
+        return _irff_opt
     if name == "fixbroken":
         from .core import fixbroken as _fixbroken
         return _fixbroken
@@ -67,7 +70,4 @@ def __getattr__(name):
     if name == "molinfo":
         from .core import molinfo as _molinfo
         return _molinfo
-    if name == "md2pdf":
-        from .md2pdf import md2pdf as _md2pdf
-        return _md2pdf
     raise AttributeError(f"module 'uspexkit' has no attribute {name!r}")

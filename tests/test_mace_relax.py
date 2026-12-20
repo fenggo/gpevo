@@ -74,6 +74,8 @@ def test_gp_feature_code_defaults_to_gulp_for_mace():
     assert gp_feature_code(struct(abinitioCode=[3, 5])) == 3
     assert gp_feature_code(struct(abinitioCode=[3, 4])) == 4
     assert gp_feature_code(struct(abinitioCode=[3])) == 3
+    # ReaxFF-nn in-process relaxation (code 1) behaves like MACE.
+    assert gp_feature_code(struct(abinitioCode=[1, 1])) == 3
 
 
 def test_gp_feature_code_obeys_unified_knob():
@@ -83,7 +85,9 @@ def test_gp_feature_code_obeys_unified_knob():
                                   gpFeatureCode="lammps")) == 4
     assert gp_feature_code(struct(abinitioCode=[3, 5],
                                   gpFeatureCode="bogus")) == 3
-    # The knob only applies to MACE relaxation; codes 3/4 keep their backend.
+    # The knob applies to in-process relaxation (code 1/5); codes 3/4 keep
+    # their own backend.
+    assert gp_feature_code(struct(abinitioCode=[1, 1], gpFeatureCode=4)) == 4
     assert gp_feature_code(struct(abinitioCode=[3, 4], gpFeatureCode=3)) == 4
 
 

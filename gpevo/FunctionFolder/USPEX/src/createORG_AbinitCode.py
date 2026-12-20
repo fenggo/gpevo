@@ -143,10 +143,31 @@ def createORG_AbinitCode(inputFile):
             except (TypeError, ValueError):
                 pass
 
+    # ReaxFF-nn in-process relaxation (abinitioCode 1).  The potential is
+    # fixed to Specific/ffield.json in each CalcFold; these knobs only tune
+    # the ASE relaxation and are optional -- the defaults live in
+    # Write_IRFF.run_irff_relax().
+    # `p.option` accepts both ``value : irffLibfile`` and
+    # ``irffLibfile : value`` (the latter is used in some INPUT files).
+    for key in ("irffLibfile", "irffOptimizer"):
+        raw = p.option(key)
+        if raw is not None:
+            setattr(ORG, key, str(raw))
+    for key in ("irffEps", "irffMaxStep", "irffMaxMove"):
+        raw = p.option(key)
+        if raw is not None:
+            try:
+                setattr(ORG, key, float(raw))
+            except (TypeError, ValueError):
+                pass
+    raw = p.option("irffNN")
+    if raw is not None:
+        ORG.irffNN = 1 if str(raw).strip().lower() in ("1", "true", "yes", "on") else 0
+
     # Single knob for the code used to build the 10-D ReaxFF feature after a
-    # MACE (code 5) relaxation: 3 = GULP (default, single-point only), 4 =
-    # LAMMPS.  For codes 3/4 the relaxation code itself still decides the
-    # feature backend, so this is a no-op there.
+    # MACE (code 5) or ReaxFF-nn (code 1) relaxation: 3 = GULP (default,
+    # single-point only), 4 = LAMMPS.  For codes 3/4 the relaxation code
+    # itself still decides the feature backend, so this is a no-op there.
     raw = p.scalar("gpFeatureCode")
     if raw is not None:
         token = str(raw).strip().lower()

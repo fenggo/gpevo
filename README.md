@@ -436,7 +436,7 @@ the default) or LAMMPS MTP (`--c mtp`):
 
 ```bash
 gpevo calcdata -t structures.traj --c mace --code gulp \
-    --mace-eps 0.05 --mace-max-step 100
+    --mace-eps 0.05 --mace-max-step 500
 ```
 
 MACE relaxation uses an ASE `ExpCellFilter` (atoms + cell) with BFGS/LBFGS/FIRE,
@@ -462,6 +462,62 @@ ignored by FIRE). `--step` sets the relaxation steps for `--c nn` / `--c mtp`
 (and the LAMMPS feature `minimize` when `--code lammps`); MACE relaxation uses
 `--mace-max-step`. `--n` is the number of MPI ranks for the feature runs; `--f`
 selects the feature mode (1 = raw, 2 = energy terms averaged per molecule).
+
+`--c irff` relaxes with the I-ReaxFF native ASE calculator (`irff.irff.IRFF`)
+instead — ReaxFF-nn analytic forces/stress, no GULP binary and no external
+scheduler command:
+
+```bash
+gpevo calcdata -t structures.traj --c irff --code gulp \
+    --irff-eps 0.05 --irff-max-step 500
+```
+
+It uses the same `ExpCellFilter` + BFGS/LBFGS/FIRE loop as MACE. The potential
+is located in this order: `--irff-libfile`, `./Specific/ffield.json`,
+`../Specific/ffield.json`, and the `Specific/ffield.json` shipped in the repo.
+`--irff-nn 0` selects plain ReaxFF instead of the ReaxFF-nn extension;
+`--irff-optimizer`, `--irff-eps`, `--irff-max-step`, `--irff-max-move` mirror the
+MACE options. Features are still single-point GULP as above. Requires the
+`irff` package (`pip install irff`); without it, only `--c irff` and
+`abinitioCode 1` fail, everything else is unaffected.
+
+#### In-process relaxation in the main run (`abinitioCode 1` / `5`)
+
+Setting `abinitioCode 1` makes each relaxation step run ReaxFF-nn **in-process**
+with the same `irff` ASE calculator:
+
+```
+% abinitioCode
+1
+% ENDabinit
+```
+
+Optional INPUT knobs (all defaulted if omitted):
+
+| knob | default | meaning |
+|---|---|---|
+| `irffLibfile` | `Specific/ffield.json` | potential; relative paths are resolved under `<home>/Specific/` and copied into the CalcFold; absolute paths win |
+| `irffNN` | `1` | `1` = ReaxFF-nn, `0` = plain ReaxFF |
+| `irffOptimizer` | `bfgs` | `bfgs` / `lbfgs` / `fire` |
+| `irffEps` | `0.05` | force convergence `fmax` (eV/Å) |
+| `irffMaxStep` | `500` | maximum optimizer steps |
+| `irffMaxMove` | `0.1` | maximum atom step (ignored by FIRE) |
+
+The relaxation writes the same GULP-style `optimized.structure` + `output` as
+code 5 (MACE), so the existing `Read_GULP` path and the GP step work unchanged.
+After an in-process relaxation the 10-D ReaxFF feature is a **single-point**
+GULP calculation on the relaxed geometry; `gpFeatureCode` selects that backend
+(`3` = GULP default, `4` = LAMMPS), as for code 5. Notes:
+
+- Use `whichCluster 0` (nonparallel). Codes 1/5 emit no external scheduler
+  command, but the in-process skip is only complete on this platform.
+- `OUTPUT.txt` labels code 1 as `ReaxFF-nn`. The label is cosmetic (14 chars
+  to keep the K-resolution column aligned) and does not affect dispatch.
+- The `IRFF` energy includes an atomic-reference `zpe` offset, so absolute
+  energies differ from GULP ReaxFF. Ranking within one code is unaffected;
+  mixing codes 1/3/5 across generations inherits a constant offset.
+- irff's ReaxFF-nn block covers C/H/O/N; for other species it silently falls
+  back to plain ReaxFF (a warning is printed).
 
 ### `gpevo packing`
 
