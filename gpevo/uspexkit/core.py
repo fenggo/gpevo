@@ -689,15 +689,15 @@ def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
     return atoms
 
 
-def irff_opt(atoms, libfile=None, nn=None, optimizer="cg", eps=0.05,
+def irff_opt(atoms, libfile=None, nn=None, optimizer="fire", eps=0.05,
              max_step=500, max_move=0.06, pressure=0.0,
-             logfile="aserelax.log", backend="gulp"):
+             logfile="aserelax.log", backend="ase"):
     """Relax one Atoms with ReaxFF-nn.
 
-    ``backend='gulp'`` (default) uses the GULP-style CG/BFGS/LBFGS port in
+    ``backend='ase'`` (default) uses ASE's FIRE/BFGS/LBFGS with a cell filter.
+    ``backend='gulp'`` uses the GULP-style CG/BFGS/LBFGS port in
     :mod:`gpevo.uspexkit.cg_opt`, with fractional coordinates + strain as the
-    variable space.  ``backend='ase'`` uses ASE's BFGS/LBFGS/FIRE with a cell
-    filter.  Both return a *copy* of *atoms* at the relaxed geometry.
+    variable space.  Both return a *copy* of *atoms* at the relaxed geometry.
     """
     from gpevo.FunctionFolder.AbinitCode.Write_IRFF import _irff_calculator
 
@@ -739,9 +739,9 @@ def irff_opt(atoms, libfile=None, nn=None, optimizer="cg", eps=0.05,
 def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
              maceModel=None, maceDevice=None, maceOptimizer="bfgs",
              maceEps=0.05, maceMaxStep=500, maceMaxMove=0.1,
-             irffLibfile=None, irffNN=None, irffOptimizer="cg",
+             irffLibfile=None, irffNN=None, irffOptimizer="fire",
              irffEps=0.05, irffMaxStep=500, irffMaxMove=0.1,
-             irffBackend='gulp'):
+             irffBackend='ase'):
     ''' c: calculator, which potential relaxes the geometry -- 'nn' (GULP
         ReaxFF), 'mtp' (LAMMPS MTP), 'mace' (MACE ASE optimizer) or 'irff'
         (ReaxFF-nn via the irff ASE calculator)

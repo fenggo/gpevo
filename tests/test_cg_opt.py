@@ -60,20 +60,20 @@ def test_optimizer_classes():
     assert _OPTIMIZERS['lbfgs'] is _LBFGS
 
 
-def test_gulp_cg_is_default():
-    """GULP-style CG is the default backend/optimizer for irff relaxation."""
+def test_ase_fire_is_default():
+    """ASE FIRE is the default backend/optimizer for irff relaxation."""
     import inspect
     from gpevo.cli import _build_parser
     from gpevo.uspexkit.core import calcdata, irff_opt
 
     sig = inspect.signature(irff_opt)
-    assert sig.parameters['backend'].default == 'gulp'
-    assert sig.parameters['optimizer'].default == 'cg'
+    assert sig.parameters['backend'].default == 'ase'
+    assert sig.parameters['optimizer'].default == 'fire'
 
     sig = inspect.signature(calcdata)
-    assert sig.parameters['irffBackend'].default == 'gulp'
-    assert sig.parameters['irffOptimizer'].default == 'cg'
+    assert sig.parameters['irffBackend'].default == 'ase'
+    assert sig.parameters['irffOptimizer'].default == 'fire'
 
     args = _build_parser().parse_args(['calcdata', '--c=irff'])
-    assert args.irff_backend == 'gulp'
-    assert args.irff_optimizer == 'cg'
+    assert args.irff_backend == 'ase'
+    assert args.irff_optimizer == 'fire'

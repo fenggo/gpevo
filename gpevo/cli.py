@@ -178,7 +178,7 @@ def _build_parser():
                               help="ReaxFF potential (default: Specific/ffield.json)")
     parser_cdata.add_argument("--irff-nn", type=int, choices=(0, 1), default=None,
                               help="1=ReaxFF-nn (default), 0=plain ReaxFF")
-    parser_cdata.add_argument("--irff-optimizer", default="cg",
+    parser_cdata.add_argument("--irff-optimizer", default="fire",
                               choices=("bfgs", "lbfgs", "fire", "cg"),
                               help="optimizer for ReaxFF-nn relaxation")
     parser_cdata.add_argument("--irff-eps", type=float, default=0.05,
@@ -187,7 +187,7 @@ def _build_parser():
                               help="maximum ReaxFF-nn optimizer steps")
     parser_cdata.add_argument("--irff-max-move", type=float, default=0.06,
                               help="maximum ReaxFF-nn atom step (not used by FIRE)")
-    parser_cdata.add_argument("--irff-backend", default="gulp",
+    parser_cdata.add_argument("--irff-backend", default="ase",
                               choices=("ase", "gulp"),
                               help="relaxation backend: ASE cell filter or GULP-style CG/BFGS/LBFGS")
 
