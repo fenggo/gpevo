@@ -170,8 +170,6 @@ def _build_parser():
                               help="ASE optimizer for MACE relaxation")
     parser_cdata.add_argument("--mace-eps", type=float, default=0.05,
                               help="MACE force convergence threshold (eV/A)")
-    parser_cdata.add_argument("--mace-max-step", type=int, default=500,
-                              help="maximum MACE optimizer steps")
     parser_cdata.add_argument("--mace-max-move", type=float, default=0.06,
                               help="maximum MACE atom step (not used by FIRE)")
     parser_cdata.add_argument("--irff-libfile", default=None,
@@ -449,7 +447,6 @@ def main(argv=None):
                  code=args.code, maceModel=args.mace_model,
                  maceDevice=args.mace_device,
                  maceOptimizer=args.mace_optimizer, maceEps=args.mace_eps,
-                 maceMaxStep=args.mace_max_step,
                  maceMaxMove=args.mace_max_move,
                  irffLibfile=args.irff_libfile, irffNN=args.irff_nn,
                  irffOptimizer=args.irff_optimizer, irffEps=args.irff_eps,

@@ -74,7 +74,7 @@ def test_calcdata_mace_uses_gulp_single_point_features(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "get_nmol", lambda atoms: 1)
 
     core.calcdata(traj="structures.traj", n=1, c="mace",
-                  maceEps=0.07, maceMaxStep=7)
+                  maceEps=0.07, step=7)
 
     assert calls == {"mace": 1, "opt": 0, "get_feature": 1, "hbond": 3}
     assert opts["eps"] == 0.07
@@ -118,14 +118,14 @@ def test_cli_calcdata_exposes_mace_options():
 
     args = _build_parser().parse_args([
         "calcdata", "--c=mace", "--mace-model=/tmp/m.model",
-        "--mace-eps=0.02", "--mace-max-step=5", "--mace-device=cpu",
+        "--mace-eps=0.02", "--step=5", "--mace-device=cpu",
         "--mace-optimizer=fire", "--code=gulp",
     ])
     assert args.c == "mace"
     assert args.code == "gulp"
     assert args.mace_model == "/tmp/m.model"
     assert args.mace_eps == 0.02
-    assert args.mace_max_step == 5
+    assert args.step == 5
     assert args.mace_device == "cpu"
     assert args.mace_optimizer == "fire"
 

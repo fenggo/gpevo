@@ -738,7 +738,7 @@ def irff_opt(atoms, libfile=None, nn=None, optimizer="bfgs", eps=0.05,
 
 def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
              maceModel=None, maceDevice=None, maceOptimizer="bfgs",
-             maceEps=0.05, maceMaxStep=500, maceMaxMove=0.1,
+             maceEps=0.05, maceMaxMove=0.1,
              irffLibfile=None, irffNN=None, irffOptimizer="bfgs",
              irffEps=0.05, irffMaxMove=0.1, irffBackend='ase'):
     ''' c: calculator, which potential relaxes the geometry -- 'nn' (GULP
@@ -774,7 +774,7 @@ def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
         elif c=='mace':
            atoms = mace_opt(atoms, model=maceModel, device=maceDevice,
                             optimizer=maceOptimizer, eps=maceEps,
-                            max_step=maceMaxStep, max_move=maceMaxMove)
+                            max_step=step, max_move=maceMaxMove)
         elif c=='irff':
            atoms = irff_opt(atoms, libfile=irffLibfile, nn=irffNN,
                             optimizer=irffOptimizer, eps=irffEps,
