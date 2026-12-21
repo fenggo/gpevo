@@ -178,15 +178,18 @@ def _build_parser():
                               help="ReaxFF potential (default: Specific/ffield.json)")
     parser_cdata.add_argument("--irff-nn", type=int, choices=(0, 1), default=None,
                               help="1=ReaxFF-nn (default), 0=plain ReaxFF")
-    parser_cdata.add_argument("--irff-optimizer", default="bfgs",
-                              choices=("bfgs", "lbfgs", "fire"),
-                              help="ASE optimizer for ReaxFF-nn relaxation")
+    parser_cdata.add_argument("--irff-optimizer", default="cg",
+                              choices=("bfgs", "lbfgs", "fire", "cg"),
+                              help="optimizer for ReaxFF-nn relaxation")
     parser_cdata.add_argument("--irff-eps", type=float, default=0.05,
                               help="ReaxFF-nn force convergence threshold (eV/A)")
     parser_cdata.add_argument("--irff-max-step", type=int, default=500,
                               help="maximum ReaxFF-nn optimizer steps")
     parser_cdata.add_argument("--irff-max-move", type=float, default=0.06,
                               help="maximum ReaxFF-nn atom step (not used by FIRE)")
+    parser_cdata.add_argument("--irff-backend", default="gulp",
+                              choices=("ase", "gulp"),
+                              help="relaxation backend: ASE cell filter or GULP-style CG/BFGS/LBFGS")
 
     parser_add = subparsers.add_parser(
         "add",
@@ -453,7 +456,8 @@ def main(argv=None):
                  irffLibfile=args.irff_libfile, irffNN=args.irff_nn,
                  irffOptimizer=args.irff_optimizer, irffEps=args.irff_eps,
                  irffMaxStep=args.irff_max_step,
-                 irffMaxMove=args.irff_max_move)
+                 irffMaxMove=args.irff_max_move,
+                 irffBackend=args.irff_backend)
         return
     if args.command == "add":
         from gpevo.uspexkit.core import add

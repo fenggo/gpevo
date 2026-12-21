@@ -689,30 +689,41 @@ def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
     return atoms
 
 
-def irff_opt(atoms, libfile=None, nn=None, optimizer="bfgs", eps=0.05,
+def irff_opt(atoms, libfile=None, nn=None, optimizer="cg", eps=0.05,
              max_step=500, max_move=0.06, pressure=0.0,
-             logfile="aserelax.log"):
-    """Relax one Atoms with ReaxFF-nn (irff ASE calculator + cell filter).
+             logfile="aserelax.log", backend="gulp"):
+    """Relax one Atoms with ReaxFF-nn.
 
-    Returns a *copy* of *atoms* at the relaxed geometry, like ``mace_opt``.
-    Feature extraction is deliberately left to the caller so no additional
-    geometry optimisation happens during feature calculation.
+    ``backend='gulp'`` (default) uses the GULP-style CG/BFGS/LBFGS port in
+    :mod:`gpevo.uspexkit.cg_opt`, with fractional coordinates + strain as the
+    variable space.  ``backend='ase'`` uses ASE's BFGS/LBFGS/FIRE with a cell
+    filter.  Both return a *copy* of *atoms* at the relaxed geometry.
     """
-    from ase.filters import FrechetCellFilter
-    from ase.optimize import BFGS, FIRE, LBFGS
-    from ase.units import GPa
-    from gpevo.FunctionFolder.AbinitCode.Write_IRFF import (
-        _irff_calculator, _OPTIMIZERS)
+    from gpevo.FunctionFolder.AbinitCode.Write_IRFF import _irff_calculator
 
     path = resolve_irff_libfile(libfile)
     use_nn = True if nn is None else bool(nn)
     optimizer = str(optimizer).lower()
+    calc = _irff_calculator(path, nn=use_nn)
+
+    if str(backend).lower() == "gulp":
+        from gpevo.uspexkit.cg_opt import cg_opt
+        if optimizer not in ("cg", "bfgs", "lbfgs"):
+            optimizer = "bfgs"
+        return cg_opt(atoms, calculator=calc, optimizer=optimizer,
+                      eps=float(eps), max_step=int(max_step),
+                      stepmax=float(max_move), pressure=float(pressure),
+                      logfile=logfile)
+
+    from ase.filters import FrechetCellFilter
+    from ase.optimize import BFGS, FIRE, LBFGS
+    from ase.units import GPa
+    from gpevo.FunctionFolder.AbinitCode.Write_IRFF import _OPTIMIZERS
     if optimizer not in _OPTIMIZERS:
         optimizer = "bfgs"
     opt_cls = {"bfgs": BFGS, "lbfgs": LBFGS, "fire": FIRE}[optimizer]
-
     atoms = atoms.copy()
-    atoms.calc = _irff_calculator(path, nn=use_nn)
+    atoms.calc = calc
     # FrechetCellFilter: ExpCellFilter's log-strain cell forces are badly
     # conditioned (see mace_opt) and diverge with the irff calculator.
     ucf = FrechetCellFilter(atoms, scalar_pressure=float(pressure) * GPa)
@@ -728,8 +739,9 @@ def irff_opt(atoms, libfile=None, nn=None, optimizer="bfgs", eps=0.05,
 def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
              maceModel=None, maceDevice=None, maceOptimizer="bfgs",
              maceEps=0.05, maceMaxStep=500, maceMaxMove=0.1,
-             irffLibfile=None, irffNN=None, irffOptimizer="bfgs",
-             irffEps=0.05, irffMaxStep=500, irffMaxMove=0.1):
+             irffLibfile=None, irffNN=None, irffOptimizer="cg",
+             irffEps=0.05, irffMaxStep=500, irffMaxMove=0.1,
+             irffBackend='gulp'):
     ''' c: calculator, which potential relaxes the geometry -- 'nn' (GULP
         ReaxFF), 'mtp' (LAMMPS MTP), 'mace' (MACE ASE optimizer) or 'irff'
         (ReaxFF-nn via the irff ASE calculator)
@@ -767,7 +779,8 @@ def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
         elif c=='irff':
            atoms = irff_opt(atoms, libfile=irffLibfile, nn=irffNN,
                             optimizer=irffOptimizer, eps=irffEps,
-                            max_step=irffMaxStep, max_move=irffMaxMove)
+                            max_step=irffMaxStep, max_move=irffMaxMove,
+                            backend=irffBackend)
         else:
            raise RuntimeError("Caluclator not supported!") 
         if code == 'lammps':
