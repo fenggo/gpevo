@@ -174,7 +174,8 @@ def test_run_irff_relax_stubbed(tmp_path, monkeypatch):
     scaled = np.array([[0.1, 0.1, 0.1], [0.2, 0.2, 0.2]])
     ORG = struct(homePath=str(tmp_path), atomType=[6], abinitioCode=[1],
                  irffLibfile=str(lib), irffEps=0.07, irffMaxStep=7,
-                 irffMaxMove=0.2, ExternalPressure=1.0)
+                 irffMaxMove=0.2, ExternalPressure=1.0,
+                 irffOptimizer="bfgs")
     s = struct(numIons=[2], LATTICE=np.eye(3) * 10.0, COORDINATES=scaled)
     monkeypatch.setitem(G, "ORG_STRUC", ORG)
     monkeypatch.setitem(G, "POP_STRUC", struct(POPULATION=[s]))
@@ -209,7 +210,7 @@ def test_run_irff_relax_stubbed(tmp_path, monkeypatch):
         def run(self, fmax=None, steps=None):
             seen["run"] = (fmax, steps)
 
-    monkeypatch.setattr(ase.filters, "ExpCellFilter", FakeFilter)
+    monkeypatch.setattr(ase.filters, "FrechetCellFilter", FakeFilter)
     monkeypatch.setattr(ase.optimize, "BFGS", FakeOpt)
 
     energy = Write_IRFF.run_irff_relax(0)
