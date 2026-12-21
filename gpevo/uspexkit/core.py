@@ -740,8 +740,7 @@ def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
              maceModel=None, maceDevice=None, maceOptimizer="bfgs",
              maceEps=0.05, maceMaxStep=500, maceMaxMove=0.1,
              irffLibfile=None, irffNN=None, irffOptimizer="bfgs",
-             irffEps=0.05, irffMaxStep=500, irffMaxMove=0.1,
-             irffBackend='ase'):
+             irffEps=0.05, irffMaxMove=0.1, irffBackend='ase'):
     ''' c: calculator, which potential relaxes the geometry -- 'nn' (GULP
         ReaxFF), 'mtp' (LAMMPS MTP), 'mace' (MACE ASE optimizer) or 'irff'
         (ReaxFF-nn via the irff ASE calculator)
@@ -779,7 +778,7 @@ def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
         elif c=='irff':
            atoms = irff_opt(atoms, libfile=irffLibfile, nn=irffNN,
                             optimizer=irffOptimizer, eps=irffEps,
-                            max_step=irffMaxStep, max_move=irffMaxMove,
+                            max_step=step, max_move=irffMaxMove,
                             backend=irffBackend)
         else:
            raise RuntimeError("Caluclator not supported!") 

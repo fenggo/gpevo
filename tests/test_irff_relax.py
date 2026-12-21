@@ -284,7 +284,7 @@ def test_calcdata_irff_uses_irff_opt_and_gulp_features(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "get_nmol", lambda a: 1)
 
     core.calcdata(traj="structures.traj", n=1, c="irff",
-                  irffEps=0.07, irffMaxStep=7)
+                  irffEps=0.07, step=7)
 
     assert calls == {"irff": 1, "opt": 0, "get_feature": 1, "hbond": 3}
     assert opts["eps"] == 0.07
@@ -299,14 +299,14 @@ def test_cli_calcdata_exposes_irff_options():
     args = _build_parser().parse_args([
         "calcdata", "--c=irff", "--irff-libfile=/tmp/f.json",
         "--irff-nn=0", "--irff-optimizer=fire", "--irff-eps=0.02",
-        "--irff-max-step=5", "--irff-max-move=0.2", "--code=gulp",
+        "--step=5", "--irff-max-move=0.2", "--code=gulp",
     ])
     assert args.c == "irff"
     assert args.irff_libfile == "/tmp/f.json"
     assert args.irff_nn == 0
     assert args.irff_optimizer == "fire"
     assert args.irff_eps == 0.02
-    assert args.irff_max_step == 5
+    assert args.step == 5
     assert args.irff_max_move == pytest.approx(0.2)
 
 

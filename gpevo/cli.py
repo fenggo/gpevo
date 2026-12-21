@@ -152,7 +152,7 @@ def _build_parser():
     parser_cdata.add_argument("--n", type=int, default=1,
                               help="number of CPUs")
     parser_cdata.add_argument("--step", type=int, default=1000,
-                              help="MLP optimization steps")
+                              help="maximum optimization steps for all relaxation paths")
     parser_cdata.add_argument("--c", type=str, default="nn",
                               help="relaxation calculator: nn, mtp, mace, irff")
     parser_cdata.add_argument("--f", type=int, default=1,
@@ -183,8 +183,6 @@ def _build_parser():
                               help="optimizer for ReaxFF-nn relaxation")
     parser_cdata.add_argument("--irff-eps", type=float, default=0.05,
                               help="ReaxFF-nn force convergence threshold (eV/A)")
-    parser_cdata.add_argument("--irff-max-step", type=int, default=500,
-                              help="maximum ReaxFF-nn optimizer steps")
     parser_cdata.add_argument("--irff-max-move", type=float, default=0.06,
                               help="maximum ReaxFF-nn atom step (not used by FIRE)")
     parser_cdata.add_argument("--irff-backend", default="ase",
@@ -455,7 +453,6 @@ def main(argv=None):
                  maceMaxMove=args.mace_max_move,
                  irffLibfile=args.irff_libfile, irffNN=args.irff_nn,
                  irffOptimizer=args.irff_optimizer, irffEps=args.irff_eps,
-                 irffMaxStep=args.irff_max_step,
                  irffMaxMove=args.irff_max_move,
                  irffBackend=args.irff_backend)
         return
