@@ -100,6 +100,25 @@ def test_generator_parsed_from_input(tmp_path):
     assert G["ORG_STRUC"].randomGenerator == "uspex"
 
 
+def test_generator_absent_defaults_to_uspex_on_restart(tmp_path):
+    """Removing `generator : pyxtal` must switch back to uspex on restart.
+
+    A checkpoint saved by a PyXtal run carries randomGenerator="pyxtal";
+    with no `generator` line in INPUT.txt the old code kept that stale value,
+    so random kept using PyXtal and failed.  Absent now means the default.
+    """
+    from gpevo.FunctionFolder.USPEX.src.createORGDefault import createORGDefault
+    from gpevo.FunctionFolder.USPEX.src.createORG_Symmetry import (
+        createORG_Symmetry)
+
+    (tmp_path / "INPUT.txt").write_text("populationSize : 200\n")
+    ORG = createORGDefault()
+    ORG.randomGenerator = "pyxtal"        # stale value from the checkpoint
+    G["ORG_STRUC"] = ORG
+    createORG_Symmetry(str(tmp_path / "INPUT.txt"))
+    assert G["ORG_STRUC"].randomGenerator == "uspex"
+
+
 def test_pyxtal_failure_removes_group_but_keeps_p1(org_pyxtal, monkeypatch):
     pyx = _pyx()
     Random_Init_310 = _ri().Random_Init_310

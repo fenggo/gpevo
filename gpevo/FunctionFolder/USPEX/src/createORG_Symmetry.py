@@ -56,16 +56,20 @@ def createORG_Symmetry(inputFile):
     ORG.doSpaceGroup = int(float(raw))
 
     # Random crystal generator: `generator : pyxtal` switches to PyXtal;
-    # anything else keeps the USPEX random_cell_mol path (the default).
+    # anything else uses the USPEX random_cell_mol path (the default).
+    # Absent option means uspex even on a restart whose checkpoint says
+    # otherwise -- deleting `generator : pyxtal` is how a user switches back.
     raw = p.option("generator")
-    if raw is not None:
-        token = str(raw).strip().lower()
-        if token in ("pyxtal", "uspex"):
-            ORG.randomGenerator = token
-        else:
-            console_print("  Warning: generator must be pyxtal or uspex; "
-                          f"got {raw!r}, using uspex")
-            ORG.randomGenerator = "uspex"
+    token = str(raw).strip().lower() if raw is not None else "uspex"
+    if token not in ("pyxtal", "uspex"):
+        console_print("  Warning: generator must be pyxtal or uspex; "
+                      f"got {raw!r}, using uspex")
+        token = "uspex"
+    prev = str(getattr(ORG, "randomGenerator", "uspex")).lower()
+    ORG.randomGenerator = token
+    if prev != token:
+        console_print(f"  Random generator switched {prev} -> {token}; "
+                      "symmetry pool reset from INPUT.txt")
 
     raw = p.scalar("symmetrize")
     if raw is not None:
