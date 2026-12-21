@@ -89,21 +89,25 @@ def run_irff_relax(ind_no):
         optimizer = "bfgs"
     eps = float(getattr(ORG, "irffEps", 0.05))
     max_step = int(getattr(ORG, "irffMaxStep", 500))
-    max_move = float(getattr(ORG, "irffMaxMove", 0.1))
+    max_move = float(getattr(ORG, "irffMaxMove", 0.06))
     pressure = float(getattr(ORG, "ExternalPressure", 0.0) or 0.0)
 
     atoms = _atoms(s, list(getattr(ORG, "atomType", [])))
     atoms.calc = _irff_calculator(libfile, nn=nn)
 
-    from ase.filters import ExpCellFilter
+    from ase.filters import FrechetCellFilter
     from ase.optimize import BFGS, FIRE, LBFGS
     from ase.units import GPa
 
     opt_cls = {"bfgs": BFGS, "lbfgs": LBFGS, "fire": FIRE}[optimizer]
-    ucf = ExpCellFilter(atoms, scalar_pressure=pressure * GPa)
+    # FrechetCellFilter instead of ExpCellFilter: the latter's log-strain cell
+    # forces are badly conditioned with the irff calculator and blow the cell
+    # up on the first BFGS step (see core.irff_opt).
+    ucf = FrechetCellFilter(atoms, scalar_pressure=pressure * GPa)
     kwargs = {"logfile": "aserelax.log", "trajectory": "calc.traj"}
     if opt_cls.__name__ != "FIRE":
         kwargs["maxstep"] = max_move
+        kwargs["alpha"] = 30.0
     opt_cls(ucf, **kwargs).run(fmax=eps, steps=max_step)
 
     energy = float(atoms.get_potential_energy())

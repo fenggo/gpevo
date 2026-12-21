@@ -172,7 +172,7 @@ def _build_parser():
                               help="MACE force convergence threshold (eV/A)")
     parser_cdata.add_argument("--mace-max-step", type=int, default=500,
                               help="maximum MACE optimizer steps")
-    parser_cdata.add_argument("--mace-max-move", type=float, default=0.1,
+    parser_cdata.add_argument("--mace-max-move", type=float, default=0.06,
                               help="maximum MACE atom step (not used by FIRE)")
     parser_cdata.add_argument("--irff-libfile", default=None,
                               help="ReaxFF potential (default: Specific/ffield.json)")
@@ -185,7 +185,7 @@ def _build_parser():
                               help="ReaxFF-nn force convergence threshold (eV/A)")
     parser_cdata.add_argument("--irff-max-step", type=int, default=500,
                               help="maximum ReaxFF-nn optimizer steps")
-    parser_cdata.add_argument("--irff-max-move", type=float, default=0.1,
+    parser_cdata.add_argument("--irff-max-move", type=float, default=0.06,
                               help="maximum ReaxFF-nn atom step (not used by FIRE)")
 
     parser_add = subparsers.add_parser(

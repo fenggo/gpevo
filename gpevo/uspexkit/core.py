@@ -652,14 +652,14 @@ def resolve_irff_libfile(libfile=None):
 
 
 def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
-             max_step=500, max_move=0.1, pressure=0.0, logfile="aserelax.log"):
+             max_step=500, max_move=0.06, pressure=0.0, logfile="aserelax.log"):
     """Relax one Atoms with MACE (ASE optimizer + cell filter).
 
     Returns a *copy* of *atoms* at the relaxed geometry.  Feature extraction
     is deliberately left to the caller (``get_feature`` for GULP) so no
     additional geometry optimisation happens during feature calculation.
     """
-    from ase.filters import ExpCellFilter
+    from ase.filters import FrechetCellFilter
     from ase.optimize import BFGS, FIRE, LBFGS
     from ase.units import GPa
     from gpevo.FunctionFolder.AbinitCode.Write_MACE import (
@@ -676,17 +676,21 @@ def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
 
     atoms = atoms.copy()
     atoms.calc = _mace_calculator(model_path, device)
-    ucf = ExpCellFilter(atoms, scalar_pressure=float(pressure) * GPa)
+    # ExpCellFilter is deprecated in ASE and its log-strain cell forces are
+    # poorly conditioned (they can be ~100x too large, blowing up the cell on
+    # the first BFGS step).  FrechetCellFilter converges reliably instead.
+    ucf = FrechetCellFilter(atoms, scalar_pressure=float(pressure) * GPa)
     kwargs = {"logfile": logfile}
     if opt_cls.__name__ != "FIRE":
         kwargs["maxstep"] = float(max_move)
+        kwargs["alpha"] = 30.0  # softer initial Hessian -> larger, stable steps
     opt_cls(ucf, **kwargs).run(fmax=float(eps), steps=int(max_step))
     atoms.calc = None
     return atoms
 
 
 def irff_opt(atoms, libfile=None, nn=None, optimizer="bfgs", eps=0.05,
-             max_step=500, max_move=0.1, pressure=0.0,
+             max_step=500, max_move=0.06, pressure=0.0,
              logfile="aserelax.log"):
     """Relax one Atoms with ReaxFF-nn (irff ASE calculator + cell filter).
 
@@ -694,7 +698,7 @@ def irff_opt(atoms, libfile=None, nn=None, optimizer="bfgs", eps=0.05,
     Feature extraction is deliberately left to the caller so no additional
     geometry optimisation happens during feature calculation.
     """
-    from ase.filters import ExpCellFilter
+    from ase.filters import FrechetCellFilter
     from ase.optimize import BFGS, FIRE, LBFGS
     from ase.units import GPa
     from gpevo.FunctionFolder.AbinitCode.Write_IRFF import (
@@ -709,10 +713,13 @@ def irff_opt(atoms, libfile=None, nn=None, optimizer="bfgs", eps=0.05,
 
     atoms = atoms.copy()
     atoms.calc = _irff_calculator(path, nn=use_nn)
-    ucf = ExpCellFilter(atoms, scalar_pressure=float(pressure) * GPa)
+    # FrechetCellFilter: ExpCellFilter's log-strain cell forces are badly
+    # conditioned (see mace_opt) and diverge with the irff calculator.
+    ucf = FrechetCellFilter(atoms, scalar_pressure=float(pressure) * GPa)
     kwargs = {"logfile": logfile}
     if opt_cls.__name__ != "FIRE":
         kwargs["maxstep"] = float(max_move)
+        kwargs["alpha"] = 30.0
     opt_cls(ucf, **kwargs).run(fmax=float(eps), steps=int(max_step))
     atoms.calc = None
     return atoms
