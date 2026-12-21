@@ -67,48 +67,139 @@ class _Problem:
         self.ncall += 1
         return e, np.concatenate([g_frac, g_strain])
 
+    def energy_at(self, x):
+        """Energy only (no gradient) — used by the energy-only line search.
+
+        GULP's ``olinmin`` interpolates using function values alone, which is
+        robust to the charge-re-solving noise in ReaxFF's energy gradient.
+        """
+        atoms = self.atoms
+        n = len(atoms)
+        frac = x[:3 * n].reshape(-1, 3)
+        strain = x[3 * n:]
+        cell = self._cell0 @ (np.eye(3) + _strain_to_sym(strain))
+        atoms.set_cell(cell, scale_atoms=False)
+        atoms.set_scaled_positions(frac)
+        atoms.calc = self.calc
+        return float(atoms.get_potential_energy())
+
     def result(self):
         return self.atoms.copy()
 
 
 def _line_search(problem, x, f0, g0, direction, alp, stepmax, verbose=False):
-    """Bracket + quadratic interpolation, GULP ``olinmin`` equivalent.
+    """Faithful port of GULP's ``olinmin`` (three-point quadratic interpolation).
 
-    Returns ``(ok, x_new, f_new, g_new, step)``.  ``step`` is the accepted
-    step length, carried to the next iteration as GULP's ``alp`` is.
+    Unlike an Armijo/backtracking search, ``olinmin`` bracket the minimum
+    using function values only and interpolate a parabola through the three
+    bracketing points.  No gradient is needed during the search, so the
+    small-scale noise of re-solved QEQ charges (which makes finite-difference
+    gradients unreliable) does not confuse the line search.  This is the
+    reason GULP converges where an energy+gradient search stalls.
+
+    Returns ``(ok, x_new, f_new, g_new, step)``.
     """
     pnorm = float(np.linalg.norm(direction))
     if pnorm < 1e-14:
         return False, x, f0, g0, alp
-    # Normalise the search direction so the step multiplier has units of
-    # displacement in the variable space.  Without this, a raw gradient of
-    # norm ~2000 forces the line search down to steps of 1e-10 and stalls.
-    d = direction / pnorm
-    step = min(alp, stepmax)
-    if step <= 0.0:
-        step = stepmax
+    d = direction / pnorm                  # unit direction: step = displacement
 
-    slope = float(np.dot(g0, d))
-    if slope >= 0.0:
-        return False, x, f0, g0, alp      # not a descent direction
+    # GULP: vt(2) = step/4 limited by 0.4/max|p| and by stepmax
+    pmax = float(np.max(np.abs(d)))
+    xmaxm = min(0.4 / pmax, stepmax)
+    vt = [0.0, min(alp, stepmax) / 4.0, 0.0]
+    if vt[1] > xmaxm:
+        vt[1] = xmaxm
+    if vt[1] <= 0.0:
+        vt[1] = xmaxm
+    step = vt[1]
 
-    # trial point; energy and gradient come from the calculator
-    def trial(s):
-        return problem.energy_gradient(x + s * d)
+    def energy_at(s):
+        return problem.energy_at(x + s * d)
 
-    # Armijo sufficient-decrease condition (GULP's olinmin accepts a step
-    # only if it lowers the energy appreciably along the search direction)
-    c1 = 1.0e-4
-    for _ in range(30):
-        f1, g1 = trial(step)
-        if f1 <= f0 + c1 * slope * step:
-            return True, x + step * d, f1, g1, step
-        step *= 0.5
-        if step < 1e-12:
+    phi = [f0, energy_at(step), 0.0]
+    # store the best point found (GULP sqstor/xstor)
+    best_f, best_s = (phi[0], 0.0) if phi[0] < phi[1] else (phi[1], step)
+    fmin = min(phi)
+    fmax = max(phi)
+
+    # Bracket the minimum: GULP tries -vt(2) or 2*vt(2) depending on which
+    # of the first two points is lower.
+    if phi[0] <= phi[1]:
+        vt[2] = -vt[1]
+        left, center, right = 2, 0, 1
+    else:
+        vt[2] = 2.0 * vt[1]
+        left, center, right = 0, 1, 2
+    step = vt[2]
+    ft = energy_at(step)
+    phi[2] = ft
+    fmin, fmax = min(fmin, ft), max(fmax, ft)
+    if ft < best_f:
+        best_f, best_s = ft, step
+
+    stlast = vt[2]
+    dropping = False
+    for _ in range(20):                      # GULP nlinmin
+        # quadratic interpolation through the three bracketing points
+        a = vt[1] - vt[2]
+        b = vt[2] - vt[0]
+        c = vt[0] - vt[1]
+        if abs(a * b * c) <= 1e-20:
             break
-    if verbose:
+        alpha = -(phi[0] * a + phi[1] * b + phi[2] * c) / (a * b * c)
+        beta = ((phi[0] - phi[1]) / c) - alpha * (vt[0] + vt[1])
+        if alpha <= 0.0:
+            if phi[right] > phi[left]:
+                step = 3.0 * vt[left] - 2.0 * vt[center]
+            else:
+                step = 3.0 * vt[right] - 2.0 * vt[center]
+        else:
+            step = -beta / (2.0 * alpha)
+        s = step - stlast
+        if abs(s) > xmaxm:
+            s = np.sign(s) * xmaxm
+        step = s + stlast
+        if abs(s * (1.0 / pmax)) < 1e-6:
+            break
+
+        ft = energy_at(step)
+        fmin, fmax = min(fmin, ft), max(fmax, ft)
+        if ft < best_f:
+            best_f, best_s = ft, step
+        if ft < f0:
+            dropping = True
+        # exit if not dropping fast enough or points coincide (GULP tiny/eps)
+        tiny = min(max((f0 - fmin) * 0.2, 1e-8), 0.5)
+        if abs(best_f - ft) < tiny and dropping:
+            break
+        if abs(step - stlast) <= 1e-6 * abs(step + stlast) + 1e-12 and dropping:
+            break
+        stlast = step
+
+        # reorder bracketing points around the new point
+        if (step > vt[right] or
+                (step > vt[center] and ft < phi[center]) or
+                (step > vt[left] and step < vt[center] and ft > phi[center])):
+            vt[left], phi[left] = step, ft
+        else:
+            vt[right], phi[right] = step, ft
+        if vt[center] > vt[right]:
+            center, right = right, center
+        if vt[left] > vt[center]:
+            left, center = center, left
+        if vt[center] > vt[right]:
+            center, right = right, center
+
+    ok = best_f < f0 - 1e-12
+    if not ok:
+        # GULP restores xsave when the line search fails
+        return False, x, f0, g0, alp
+    # Recompute gradient only once at the accepted point
+    f_new, g_new = problem.energy_gradient(x + best_s * d)
+    if verbose and not ok:
         print('  line search failed; resetting direction')
-    return False, x, f0, g0, alp
+    return True, x + best_s * d, f_new, g_new, best_s
 
 
 class _Optimizer:
