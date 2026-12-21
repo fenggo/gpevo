@@ -80,27 +80,31 @@ def _line_search(problem, x, f0, g0, direction, alp, stepmax, verbose=False):
     pnorm = float(np.linalg.norm(direction))
     if pnorm < 1e-14:
         return False, x, f0, g0, alp
-    d = direction.copy()
-    dmax = 0.4 / pnorm
-    step = min(alp, stepmax, dmax)
+    # Normalise the search direction so the step multiplier has units of
+    # displacement in the variable space.  Without this, a raw gradient of
+    # norm ~2000 forces the line search down to steps of 1e-10 and stalls.
+    d = direction / pnorm
+    step = min(alp, stepmax)
     if step <= 0.0:
-        step = min(stepmax, dmax) or 1.0
+        step = stepmax
+
+    slope = float(np.dot(g0, d))
+    if slope >= 0.0:
+        return False, x, f0, g0, alp      # not a descent direction
 
     # trial point; energy and gradient come from the calculator
     def trial(s):
         return problem.energy_gradient(x + s * d)
 
-    f1, g1 = trial(step)
-    if f1 < f0 - 1e-12:
-        return True, x + step * d, f1, g1, step
-
-    # backtrack (Armijo-style) until the energy decreases
-    for _ in range(20):
-        step *= 0.5
+    # Armijo sufficient-decrease condition (GULP's olinmin accepts a step
+    # only if it lowers the energy appreciably along the search direction)
+    c1 = 1.0e-4
+    for _ in range(30):
         f1, g1 = trial(step)
-        if f1 < f0 - 1e-12:
+        if f1 <= f0 + c1 * slope * step:
             return True, x + step * d, f1, g1, step
-        if step < 1e-10:
+        step *= 0.5
+        if step < 1e-12:
             break
     if verbose:
         print('  line search failed; resetting direction')
@@ -143,9 +147,20 @@ class _Optimizer:
             ok, x_new, f_new, g_new, alp = _line_search(
                 p, x, f, g, direction, alp, self.stepmax)
             if not ok:
+                # Retry once from steepest descent with a fresh step; if that
+                # also fails, stop instead of spinning until max_step.
                 self._reset()
-                continue
+                ok, x_new, f_new, g_new, alp = _line_search(
+                    p, x, f, g, -g, 1.0, self.stepmax)
+                if not ok:
+                    self._log('  line search failed twice; stopping')
+                    break
             self._update(x, g, x_new, g_new)
+            # The next direction differs from this one; GULP rescales the
+            # step multiplier by pnlast/pnorm.  Resetting to stepmax (the
+            # largest allowed step) lets the next line search choose afresh
+            # instead of inheriting a backtracked value that decays to zero.
+            alp = self.stepmax
             x, f, g = x_new, f_new, g_new
             self.nsteps = it + 1
         return p.result()
@@ -168,6 +183,10 @@ class _CG(_Optimizer):
                     if denom > 1e-30 else 0.0)
             beta = max(beta, 0.0)          # PR+ restart
             d = -g + beta * self.dprev
+            # PR+ does not by itself guarantee a descent direction; restart
+            # from steepest descent when the conjugacy destroys it.
+            if float(np.dot(g, d)) >= 0.0:
+                d = -g
         # GULP trims the search direction back to 1.5 * previous norm
         pn = float(np.linalg.norm(d))
         if pn > 1.5 * self.pnlast:
