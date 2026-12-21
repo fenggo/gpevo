@@ -689,7 +689,7 @@ def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
     return atoms
 
 
-def irff_opt(atoms, libfile=None, nn=None, optimizer="fire", eps=0.05,
+def irff_opt(atoms, libfile=None, nn=None, optimizer="bfgs", eps=0.05,
              max_step=500, max_move=0.06, pressure=0.0,
              logfile="aserelax.log", backend="ase"):
     """Relax one Atoms with ReaxFF-nn.
@@ -739,7 +739,7 @@ def irff_opt(atoms, libfile=None, nn=None, optimizer="fire", eps=0.05,
 def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
              maceModel=None, maceDevice=None, maceOptimizer="bfgs",
              maceEps=0.05, maceMaxStep=500, maceMaxMove=0.1,
-             irffLibfile=None, irffNN=None, irffOptimizer="fire",
+             irffLibfile=None, irffNN=None, irffOptimizer="bfgs",
              irffEps=0.05, irffMaxStep=500, irffMaxMove=0.1,
              irffBackend='ase'):
     ''' c: calculator, which potential relaxes the geometry -- 'nn' (GULP

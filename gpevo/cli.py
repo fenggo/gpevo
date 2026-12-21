@@ -178,7 +178,7 @@ def _build_parser():
                               help="ReaxFF potential (default: Specific/ffield.json)")
     parser_cdata.add_argument("--irff-nn", type=int, choices=(0, 1), default=None,
                               help="1=ReaxFF-nn (default), 0=plain ReaxFF")
-    parser_cdata.add_argument("--irff-optimizer", default="fire",
+    parser_cdata.add_argument("--irff-optimizer", default="bfgs",
                               choices=("bfgs", "lbfgs", "fire", "cg"),
                               help="optimizer for ReaxFF-nn relaxation")
     parser_cdata.add_argument("--irff-eps", type=float, default=0.05,

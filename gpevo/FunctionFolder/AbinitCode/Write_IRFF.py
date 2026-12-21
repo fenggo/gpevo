@@ -83,10 +83,10 @@ def run_irff_relax(ind_no):
 
     libfile = resolve_irff_libfile(ORG)
     nn = _as_bool(getattr(ORG, "irffNN", 1), True)
-    optimizer = str(getattr(ORG, "irffOptimizer", "fire") or "fire").lower()
+    optimizer = str(getattr(ORG, "irffOptimizer", "bfgs") or "bfgs").lower()
     if optimizer not in _OPTIMIZERS:
-        console_print(f"  Warning: unknown irffOptimizer {optimizer!r}, using fire")
-        optimizer = "fire"
+        console_print(f"  Warning: unknown irffOptimizer {optimizer!r}, using bfgs")
+        optimizer = "bfgs"
     eps = float(getattr(ORG, "irffEps", 0.05))
     max_step = int(getattr(ORG, "irffMaxStep", 500))
     max_move = float(getattr(ORG, "irffMaxMove", 0.06))

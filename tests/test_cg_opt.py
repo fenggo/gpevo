@@ -60,20 +60,20 @@ def test_optimizer_classes():
     assert _OPTIMIZERS['lbfgs'] is _LBFGS
 
 
-def test_ase_fire_is_default():
-    """ASE FIRE is the default backend/optimizer for irff relaxation."""
+def test_ase_bfgs_is_default():
+    """ASE BFGS is the default backend/optimizer for irff relaxation."""
     import inspect
     from gpevo.cli import _build_parser
     from gpevo.uspexkit.core import calcdata, irff_opt
 
     sig = inspect.signature(irff_opt)
     assert sig.parameters['backend'].default == 'ase'
-    assert sig.parameters['optimizer'].default == 'fire'
+    assert sig.parameters['optimizer'].default == 'bfgs'
 
     sig = inspect.signature(calcdata)
     assert sig.parameters['irffBackend'].default == 'ase'
-    assert sig.parameters['irffOptimizer'].default == 'fire'
+    assert sig.parameters['irffOptimizer'].default == 'bfgs'
 
     args = _build_parser().parse_args(['calcdata', '--c=irff'])
     assert args.irff_backend == 'ase'
-    assert args.irff_optimizer == 'fire'
+    assert args.irff_optimizer == 'bfgs'
