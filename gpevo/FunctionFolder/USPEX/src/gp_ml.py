@@ -720,6 +720,12 @@ def parse_gp_params(ORG):
         "ncpu": _ncpu(ORG),
         "dat": str(_opt(ORG, "gpData", "data")),
         "den": float(_opt(ORG, "gpDen", 0.0)),
+        # INPUT `denk : K`: a crystal must clear the density gate on its
+        # *lower* confidence bound mu - K*sigma, not on the raw GP mean.
+        # K=1 rejects a wide posterior on a low-density crystal that only
+        # looks good because the GP is unsure; K=0 reproduces the old
+        # mean-only gate.  Applied before EI ranking, see _select_by_ei.
+        "denk": float(_opt(ORG, "gpDenK", 1.0)),
         "f": gp_feature(ORG),
         # ``u`` is a floor on the REPORTED 1.96*std uncertainty (gp.csv
         # columns 5/8), not on the posterior std the EI formula uses.
@@ -764,12 +770,97 @@ def gp_fitness_enabled(ORG, POP):
     learning loop (EI -> DFT -> retrain) stays dormant.  GP predictions are
     still computed for every structure from generation 1 on -- this gate only
     controls whether they drive fitness, not whether the GP step runs.
+
+    INPUT ``gptrigger : adaptive`` (default ``always``) further restricts the
+    enabled generations to an event-driven schedule -- see
+    :func:`_adaptive_gp_gate`.  With ``always`` this is the original monotone
+    ``gen >= gpstart`` behaviour.
     """
     if not gp_enabled(ORG):
         return False
     start = int(getattr(ORG, "gpStartGen", 1) or 1)
     generation = int(getattr(POP, "generation", 0) or 0)
-    return generation >= start
+    if generation < start:
+        return False
+    if str(_opt(ORG, "gpTrigger", "always")).strip().lower() != "adaptive":
+        return True
+    return _adaptive_gp_gate(ORG, generation)
+
+
+def _adaptive_gp_gate(ORG, generation):
+    """Plateau-driven alternative to using the GP every generation.
+
+    ``gptrigger : adaptive`` turns the active-learning loop into an event:
+    the GP is used on the first generation at/after ``gpstart`` (bootstrap),
+    whenever the best observed objective has not improved for ``gpplateau``
+    consecutive generations, and at most ``gpmaxgap`` generations apart as a
+    safety net (0 disables the net).  Between those generations the search
+    ranks on the force-field values and no DFT labels are spent, which lets
+    the EA explore with the cheap surrogate instead of repeatedly labelling
+    the same high-uncertainty corner of the density landscape.
+
+    The decision is cached by generation (this gate is called both from
+    CalcFitness and from the active-learning wrapper), and the small state
+    dict lives on ORG, which gpevo saves every generation -- so a restart
+    resumes the same schedule.
+    """
+    state = getattr(ORG, "gpTriggerState", None)
+    if not isinstance(state, dict):
+        state = {}
+        ORG.gpTriggerState = state
+    if state.get("gen") == generation:
+        return bool(state.get("enabled", True))
+
+    plateau = max(1, int(_opt(ORG, "gpPlateau", 3) or 3))
+    maxgap = max(0, int(_opt(ORG, "gpMaxGap", 10) or 10))
+    _, _, data_dir = gp_data_paths(ORG)
+    # optType 1 minimises etot; every other optType is a density target here.
+    opt_type = int(getattr(ORG, "optType", 11) or 11)
+    sign = -1.0 if opt_type == 1 else 1.0
+    column = "etot" if opt_type == 1 else "density"
+    best_now = _best_observed(data_dir, column, sign)
+
+    last_on = int(state.get("last_on", 0) or 0)
+    best_seen = state.get("best")
+    stall = int(state.get("stall", 0) or 0)
+    if best_now is not None:
+        if best_seen is None:
+            best_seen = best_now
+        else:
+            # Normalised so that a larger score is always an improvement,
+            # whichever way the underlying objective is optimised.
+            cur, prev = sign * float(best_now), sign * float(best_seen)
+            stall = 0 if cur > prev + 1e-9 else stall + 1
+            best_seen = (max(float(best_seen), best_now) if sign > 0
+                         else min(float(best_seen), best_now))
+
+    gap = generation - last_on if last_on else 0
+    bootstrap = last_on == 0
+    plateau_hit = stall >= plateau
+    gap_hit = maxgap > 0 and gap >= maxgap
+    enabled = bootstrap or plateau_hit or gap_hit
+    # Report the counter that decided this generation, before a trigger
+    # resets it for the next one.
+    stall_at_decision = stall
+    if enabled:
+        last_on, stall = generation, 0
+    state.update(gen=generation, enabled=enabled, last_on=last_on,
+                 best=best_seen, stall=stall)
+
+    if bootstrap:
+        reason = "bootstrap"
+    elif plateau_hit:
+        reason = f"plateau {stall_at_decision}/{plateau}"
+    elif gap_hit:
+        reason = f"max gap {gap}/{maxgap}"
+    else:
+        reason = (f"waiting (stall {stall_at_decision}/{plateau}, "
+                  f"gap {gap}/{maxgap})")
+    console_print(f"  GP adaptive trigger gen {generation}: "
+                  f"{'ON' if enabled else 'OFF'} - {reason}; "
+                  f"best observed {column} = "
+                  f"{'n/a' if best_now is None else f'{best_now:.4f}'}")
+    return enabled
 
 
 def sync_ffield_json(ORG):
@@ -1162,8 +1253,10 @@ def _select_by_ei(numbers, table, params, data_dir=None, factors=None):
     # promise about this generation's predicted density, not the past.
     f_best = -float("inf") if observed is None else observed
     best_density = -float("inf")
+    best_lcb = -float("inf")            # best conservative density bound
     max_mu_ei = -float("inf")           # best candidate mean, in EI space
     filtered = 0
+    kappa = float(params.get("denk", 1.0))
     for number in numbers:
         row = table.get(number)
         if row is None:
@@ -1173,6 +1266,9 @@ def _select_by_ei(numbers, table, params, data_dir=None, factors=None):
             continue
         if math.isfinite(row[_DEN_GP]):
             best_density = max(best_density, row[_DEN_GP])
+        lcb = _density_lcb(row, kappa)
+        if math.isfinite(lcb):
+            best_lcb = max(best_lcb, lcb)
         mu, sigma = _mu_sigma(number, row)
         if not (math.isfinite(mu) and math.isfinite(sigma)):
             continue
@@ -1200,16 +1296,38 @@ def _select_by_ei(numbers, table, params, data_dir=None, factors=None):
 
     # `den` is a density, so it gates on the predicted density whatever the
     # acquisition target is; -inf means no crystal carries one at all.
-    if math.isfinite(best_density) and best_density < params["den"]:
-        return [], "", (f"density threshold gate: best density="
-                        f"{best_density:.4f} < den={params['den']:.4f}"), target
+    # The gate is conservative: a crystal only counts towards it when its
+    # LOWER confidence bound clears den.  A wide posterior on a low-density
+    # crystal (mu above den but mu - kappa*sigma far below) no longer opens
+    # the gate or wins an EI label -- that was how a volume-900 structure got
+    # selected in the ct22 runs.  kappa=0 reproduces the old mean-only gate.
+    den = float(params["den"])
+    gate_active = den > 0 and math.isfinite(best_density)
+    if den > 0 and not math.isfinite(best_density):
+        console_print("  Warning: `den` is set but no crystal carries a density "
+                      "prediction; the conservative density gate is skipped")
+    if gate_active:
+        gate_value = best_lcb if math.isfinite(best_lcb) else best_density
+        if gate_value < den:
+            return [], "", (f"conservative density gate: best mu-{kappa:g}*sigma="
+                            f"{gate_value:.4f} < den={den:.4f}"), target
+        tee_print(f"  Conservative density gate: best mu-{kappa:g}*sigma="
+                  f"{gate_value:.4f} >= den={den:.4f}")
 
     explore = bool(params.get("explore", True))
-    # Step 1: EI of every valid crystal
+    # Step 1: EI of every valid crystal that clears the conservative gate.
+    # Filtering here (before ranking) rather than after top-K means a
+    # high-uncertainty, low-density crystal never enters the acquisition at
+    # all; previously it could win EI on sigma*phi(Z) and only then be
+    # dropped, leaving the generation with too few (or junk) labels.
     ei_list, crystal_list, uncert_list, mu_list = [], [], [], []
+    gated = 0
     for number in numbers:
         row = table.get(number)
         if row is None or row[1] > RESIDUAL_CUT:
+            continue
+        if gate_active and not _clears_density_lcb(row, den, kappa):
+            gated += 1
             continue
         mu, sigma = _mu_sigma(number, row)
         if not (math.isfinite(mu) and math.isfinite(sigma)):
@@ -1219,6 +1337,9 @@ def _select_by_ei(numbers, table, params, data_dir=None, factors=None):
         crystal_list.append(number)
         uncert_list.append(sigma)
         mu_list.append(mu)
+    if gated:
+        tee_print(f"  Conservative density gate excluded {gated} crystal(s) "
+                  f"with mu-{kappa:g}*sigma < den={den:.4f}")
     if not ei_list:
         return [], "", f"no crystal with a usable {target} prediction", target
 
@@ -1263,6 +1384,36 @@ def _below_den(row, den):
     """True when the crystal's predicted density is under the ``den`` gate."""
     density = row[_DEN_GP] if row is not None else float("nan")
     return math.isfinite(density) and density < den
+
+
+def _density_lcb(row, kappa):
+    """Conservative lower confidence bound on this crystal's density.
+
+    Uses the raw posterior sigma (the same scale EI consumes), not the 1.96x
+    reported half-width.  ``kappa=0`` gives the GP mean, i.e. the original
+    mean-only gate; NaN when no density prediction is available.
+    """
+    if row is None:
+        return float("nan")
+    mu = row[_DEN_GP]
+    if not math.isfinite(mu):
+        return float("nan")
+    sigma = row[_UNCERT]
+    if not math.isfinite(sigma):
+        return float(mu)
+    return float(mu) - float(kappa) * float(sigma)
+
+
+def _clears_density_lcb(row, den, kappa):
+    """True when a crystal conservatively clears the ``den`` density gate.
+
+    A crystal with no density prediction cannot be certified and is excluded
+    while the gate is active, unlike the old ``_below_den`` which let NaN
+    through.  ``kappa=0`` reproduces the old mean-only behaviour for crystals
+    that do carry a prediction.
+    """
+    lcb = _density_lcb(row, kappa)
+    return math.isfinite(lcb) and lcb >= den
 
 
 # Leave-one-out costs one O(N^3) solve; above this many labelled rows the

@@ -64,8 +64,19 @@ def createORGDefault():
     # Before it the search ranks on force-field (MLP) values and the whole GP
     # active-learning loop stays dormant.  1 = current behaviour (from gen 1).
     ORG.gpStartGen = 1
+    # INPUT `gptrigger`: `always` (default) uses the GP every generation from
+    # gpstart on; `adaptive` only when the best observed objective plateaus for
+    # gpPlateau generations or gpMaxGap generations have gone by.
+    ORG.gpTrigger = "always"
+    ORG.gpPlateau = 3
+    ORG.gpMaxGap = 10
+    ORG.gpTriggerState = {}
     ORG.gpData = "data"
     ORG.gpDen = 0.0
+    # INPUT `denk`: a crystal must clear `den` on its lower confidence bound
+    # mu - denk*sigma before EI ranking.  1 = conservative (default), 0 = old
+    # mean-only gate.
+    ORG.gpDenK = 1.0
     ORG.gpFeature = 1       # INPUT `f` / `feature`: feature-vector type for gp()/pred()
     ORG.gpNcpu = 0          # 0 = fall back to % numProcessors
     ORG.gpU = 0.04          # uncertainty threshold of the active learning

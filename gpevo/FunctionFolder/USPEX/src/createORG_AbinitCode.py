@@ -14,9 +14,10 @@ from gpevo.inputparser import InputParser, scannum, strip_comment
 from gpevo.FunctionFolder.USPEX.src.gp_ml import csv_rows
 
 # Options of the GP block; `gp` is the switch, the rest only matter when it is on.
-_GP_OPTIONS = ("gp", "ncpu", "data", "den", "u", "k", "mode", "nboot",
+_GP_OPTIONS = ("gp", "ncpu", "data", "den", "denk", "u", "k", "mode", "nboot",
                "cache", "explore", "gpbackend", "gpiter", "gplr", "gpplot",
-               "gpstart", "f", "feature", "fakerescut")
+               "gpstart", "gptrigger", "gpplateau", "gpmaxgap", "f", "feature",
+               "fakerescut")
 
 
 def _nonempty_block(lines):
@@ -254,6 +255,16 @@ def createORG_AbinitCode(inputFile):
             ORG.gpDen = float(raw)
         except ValueError:
             pass
+    # INPUT `denk : K`: conservative density gate, mu - K*sigma >= den.
+    # 1 (default) rejects a wide posterior on a low-density crystal; 0
+    # restores the old mean-only gate.
+    raw = p.option("denk")
+    ORG.gpDenK = 1.0
+    if raw is not None:
+        try:
+            ORG.gpDenK = max(0.0, float(raw))
+        except ValueError:
+            pass
     # Feature-vector type passed to uspexkit gp()/pred(): `1 : f` or
     # `1 : feature` (both spellings, both colon orders).  f=1 is the 10-D
     # feature, f=2 the nmol-averaged 10-D feature, any other value the 7-D
@@ -316,6 +327,28 @@ def createORG_AbinitCode(inputFile):
         except ValueError:
             from gpevo.log_utils import console_print
             console_print(f"  Warning: invalid gpstart {raw!r}, using 1")
+    # INPUT `gptrigger : adaptive` switches from the every-generation GP
+    # schedule to a plateau-driven one (see gp_ml._adaptive_gp_gate).
+    raw = p.option("gptrigger")
+    ORG.gpTrigger = str(raw).strip().lower() if raw is not None else "always"
+    if ORG.gpTrigger not in ("always", "adaptive"):
+        from gpevo.log_utils import console_print
+        console_print(f"  Warning: invalid gptrigger {raw!r}, using always")
+        ORG.gpTrigger = "always"
+    raw = p.option("gpplateau")
+    ORG.gpPlateau = 3
+    if raw is not None:
+        try:
+            ORG.gpPlateau = max(1, int(float(raw)))
+        except ValueError:
+            pass
+    raw = p.option("gpmaxgap")
+    ORG.gpMaxGap = 10
+    if raw is not None:
+        try:
+            ORG.gpMaxGap = max(0, int(float(raw)))
+        except ValueError:
+            pass
     raw = p.option("gpplot")
     ORG.gpPlot = 0                  # off unless `1 : gpplot` is written
     if raw is not None:

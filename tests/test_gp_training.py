@@ -230,6 +230,7 @@ def test_uncertainty_mode_ranks_by_sigma(run, monkeypatch):
         _individual(13, density_gp=1.88, sigma=0.10),
     ])
     org = _org(home, res_folder, k=1, mode="uncertainty")
+    org.gpDenK = 0                  # this test is about sigma, not the density gate
     fake = _FakeCalls()
     monkeypatch.setattr(gp_ml, "_call", fake)
 
@@ -263,7 +264,7 @@ def test_density_gate_stops_the_selection(run, monkeypatch, capsys):
     gp_active_learning(org, population, np.array([-1.0, -1.0]))
 
     assert fake.calls == []
-    assert "density threshold gate" in capsys.readouterr().out
+    assert "density gate" in capsys.readouterr().out
 
 
 def test_optType1_ranks_by_gp_energy(run, monkeypatch, capsys):
@@ -676,11 +677,12 @@ def test_exploration_term_lets_a_bad_crystal_win(run, monkeypatch):
         _individual(11, density_gp=1.82, sigma=0.50),
         _individual(12, density_gp=1.95, sigma=0.05),
     ])
+    org = _org(home, res_folder, k=1, mode="ei")
+    org.gpDenK = 0                  # isolate the exploration term from the gate
     fake = _FakeCalls()
     monkeypatch.setattr(gp_ml, "_call", fake)
 
-    gp_active_learning(_org(home, res_folder, k=1, mode="ei"), population,
-                       np.array([-1.0, -1.0]))
+    gp_active_learning(org, population, np.array([-1.0, -1.0]))
 
     assert fake.ids_of("calc") == ["11"]
 
@@ -695,6 +697,7 @@ def test_explore_off_ranks_by_the_improvement_term(run, monkeypatch):
     ])
     org = _org(home, res_folder, k=1, mode="ei")
     org.gpExplore = 0
+    org.gpDenK = 0                  # isolate the explore switch from the gate
     fake = _FakeCalls()
     monkeypatch.setattr(gp_ml, "_call", fake)
 
@@ -1065,3 +1068,152 @@ def test_optType12_falls_back_to_density_without_energy(run, monkeypatch, capsys
 
 
 
+
+
+# ────────────────────────────────────────────────────────────────────
+#  Conservative density gate (INPUT `denk`) and adaptive GP trigger
+# ────────────────────────────────────────────────────────────────────
+
+def _den_table(number, mu, sigma, residual=1.0):
+    """A metrics-table row carrying only a density prediction."""
+    nan = float("nan")
+    return {number: [nan, residual, nan, mu, sigma, nan, -10.0, sigma]}
+
+
+def test_conservative_density_gate_rejects_wide_low_density_crystal():
+    """The ct22 symptom: mu=1.730 clears den=1.65 but sigma=0.227.
+
+    Its lower bound 1.730 - 1.96-scale sigma < 1.65, so it must never enter
+    EI ranking -- on the raw mean alone it used to win via sigma*phi(Z).
+    """
+    params = gp_ml.parse_gp_params(_org(".", ".", u=0.001, k=1, den=1.65))
+    selected, _label, reason, _target = gp_ml._select_by_ei(
+        [7790], _den_table(7790, 1.730, 0.2271), params)
+    assert reason is not None and "conservative density gate" in reason
+    assert selected == []
+
+
+def test_conservative_density_gate_admits_narrow_high_density():
+    params = gp_ml.parse_gp_params(_org(".", ".", u=0.001, k=1, den=1.65))
+    selected, _label, reason, _target = gp_ml._select_by_ei(
+        [11], _den_table(11, 1.850, 0.0061), params)
+    assert reason is None
+    assert selected[0][0] == 11
+
+
+def test_denk_zero_restores_mean_only_gate():
+    """kappa=0 is the documented escape hatch back to the old behaviour."""
+    params = gp_ml.parse_gp_params(_org(".", ".", u=0.001, k=1, den=1.65))
+    params["denk"] = 0.0
+    selected, _label, reason, _target = gp_ml._select_by_ei(
+        [7790], _den_table(7790, 1.730, 0.2271), params)
+    assert reason is None
+    assert selected[0][0] == 7790
+
+
+def test_density_gate_parsed_from_input(tmp_path):
+    from gpevo.runtime import G
+    from gpevo.FunctionFolder.USPEX.src.createORG_AbinitCode import createORG_AbinitCode
+    from gpevo.FunctionFolder.USPEX.src.createORGDefault import createORGDefault
+
+    input_file = tmp_path / "INPUT.txt"
+    input_file.write_text("1 : gp\n1.65 : den\n0.5 : denk\n")
+    G["ORG_STRUC"] = createORGDefault()
+    G["ORG_STRUC"].homePath = str(tmp_path)
+    createORG_AbinitCode(str(input_file))
+
+    assert G["ORG_STRUC"].gpDenK == pytest.approx(0.5)
+    assert gp_ml.parse_gp_params(G["ORG_STRUC"])["denk"] == pytest.approx(0.5)
+
+
+def test_adaptive_trigger_is_off_by_default():
+    org = struct(gp=1, gpStartGen=1)
+    assert all(gp_ml.gp_fitness_enabled(org, struct(generation=g))
+               for g in (1, 2, 3))
+
+
+def test_adaptive_trigger_bootstrap_then_plateau(run, monkeypatch):
+    _home, _res, _data = run
+    org = _org(_home, _res)
+    org.gpTrigger = "adaptive"
+    org.gpPlateau = 2
+    org.gpMaxGap = 10
+    # A fixed incumbent: the best never improves, so only the plateau and
+    # the gap safety net can re-enable the GP.
+    monkeypatch.setattr(gp_ml, "_best_observed", lambda *a, **k: 1.9)
+
+    decisions = [gp_ml.gp_fitness_enabled(org, struct(generation=g))
+                 for g in range(1, 6)]
+    # Bootstrap at gen 1, then a plateau of 2 non-improving generations
+    # re-enables the GP at gen 3 and again at gen 5.
+    assert decisions == [True, False, True, False, True]
+
+
+def test_adaptive_trigger_max_gap_safety_net(run, monkeypatch):
+    _home, _res, _data = run
+    org = _org(_home, _res)
+    org.gpTrigger = "adaptive"
+    org.gpPlateau = 100          # never fires
+    org.gpMaxGap = 3
+    monkeypatch.setattr(gp_ml, "_best_observed", lambda *a, **k: 1.9)
+
+    decisions = [gp_ml.gp_fitness_enabled(org, struct(generation=g))
+                 for g in range(1, 6)]
+    assert decisions == [True, False, False, True, False]
+
+
+def test_adaptive_trigger_decision_cached_per_generation(run, monkeypatch):
+    _home, _res, _data = run
+    org = _org(_home, _res)
+    org.gpTrigger = "adaptive"
+    org.gpPlateau = 2
+    org.gpMaxGap = 0             # no safety net
+    monkeypatch.setattr(gp_ml, "_best_observed", lambda *a, **k: 1.9)
+
+    # Establish the state at gen 1 so gen 2 is not a bootstrap.
+    gp_ml.gp_fitness_enabled(org, struct(generation=1))
+    pop = struct(generation=2)
+    first = gp_ml.gp_fitness_enabled(org, pop)
+    second = gp_ml.gp_fitness_enabled(org, pop)
+    assert first is False and second is False
+    assert org.gpTriggerState["gen"] == 2
+
+
+def test_adaptive_trigger_parsed_from_input(tmp_path):
+    from gpevo.runtime import G
+    from gpevo.FunctionFolder.USPEX.src.createORG_AbinitCode import createORG_AbinitCode
+    from gpevo.FunctionFolder.USPEX.src.createORGDefault import createORGDefault
+
+    input_file = tmp_path / "INPUT.txt"
+    input_file.write_text("1 : gp\n20 : gpstart\nadaptive : gptrigger\n"
+                          "4 : gpplateau\n7 : gpmaxgap\n")
+    G["ORG_STRUC"] = createORGDefault()
+    G["ORG_STRUC"].homePath = str(tmp_path)
+    createORG_AbinitCode(str(input_file))
+
+    org = G["ORG_STRUC"]
+    assert org.gpStartGen == 20
+    assert org.gpTrigger == "adaptive"
+    assert org.gpPlateau == 4 and org.gpMaxGap == 7
+
+
+def test_adaptive_trigger_skips_dft_on_off_generations(run, monkeypatch):
+    """An OFF generation must not spend a reference calculation."""
+    home, res_folder, data_dir = run
+    _write_db(data_dir, 4)
+    population = struct(generation=2, POPULATION=[
+        _individual(11, density_gp=1.90, sigma=0.05),
+        _individual(12, density_gp=1.95, sigma=0.05),
+    ])
+    org = _org(home, res_folder, k=1)
+    org.gpTrigger = "adaptive"
+    org.gpPlateau = 10
+    org.gpMaxGap = 10
+    monkeypatch.setattr(gp_ml, "_best_observed", lambda *a, **k: 1.9)
+    # Make gen 1 the bootstrap ON generation so gen 2 is a genuine OFF one.
+    gp_ml.gp_fitness_enabled(org, struct(generation=1))
+
+    fake = _FakeCalls()
+    monkeypatch.setattr(gp_ml, "_call", fake)
+    gp_active_learning(org, population, np.array([-1.0, -1.0]))
+    assert fake.calls == []
