@@ -2,6 +2,7 @@
 import os
 import subprocess
 import pickle
+import warnings
 import numpy as np
 from os import getcwd, chdir, mkdir, listdir
 from os.path import exists
@@ -394,7 +395,15 @@ def gp(tolerance=0.005,step=1000,n=1,b=1.5,u=0.04,f=1,dat='data',dft=0,den=1.82,
             run_gulp(n=n,inp='inp-grad')
             e = get_reax_energy(fo='output')
             write_output(e=e[0])
-            atoms = read('gulp.cif')
+            # GULP writes `_symmetry_cell_setting triclinic` with space group
+            # P 1; ASE warns about any cell setting it does not interpret
+            # (ase/io/cif.py), which is harmless noise for P 1.
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message="crystal system .* is not interpreted for space group",
+                    category=UserWarning)
+                atoms = read('gulp.cif')
         else:
             # An in-process relaxation (code 1 ReaxFF-nn / code 5 MACE) writes
             # no GULP `input`; its relaxed geometry lives in
