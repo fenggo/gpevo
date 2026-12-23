@@ -25,6 +25,32 @@ from gpevo.FunctionFolder.sys.Write_POSCAR import _symbol
 # Optimizer names accepted by INPUT `maceOptimizer` (default bfgs).
 _OPTIMIZERS = ("bfgs", "lbfgs", "fire")
 
+# Defaults of the abinitioCode-5 knobs in INPUT.txt.  `calcdata --c mace`
+# shares them, except for its own --step (default 1000) as max_step.
+_MACE_DEFAULTS = {"optimizer": "bfgs", "eps": 0.05, "max_step": 500,
+                  "max_move": 0.1, "pressure": 0.0}
+
+
+def mace_relax_options(ORG=None):
+    """The code-5 relaxation knobs, shared by run_mace_relax and calcdata.
+
+    ORG carries the INPUT.txt knobs (``maceDevice``/``maceOptimizer``/
+    ``maceEps``/``maceMaxMove``/``ExternalPressure``); None uses the defaults.
+    ``max_step`` is deliberately excluded: calcdata uses --step instead.
+    """
+    def get(key, default):
+        return getattr(ORG, key, default) if ORG is not None else default
+
+    optimizer = str(get("maceOptimizer", _MACE_DEFAULTS["optimizer"]) or "bfgs").lower()
+    if optimizer not in _OPTIMIZERS:
+        optimizer = "bfgs"
+    return {"device": get("maceDevice", None),
+            "optimizer": optimizer,
+            "eps": float(get("maceEps", _MACE_DEFAULTS["eps"])),
+            "max_move": float(get("maceMaxMove", _MACE_DEFAULTS["max_move"])),
+            "pressure": float(get("ExternalPressure",
+                                  _MACE_DEFAULTS["pressure"]) or 0.0)}
+
 
 def _atoms(s, atom_type):
     """ASE Atoms of the individual, fractional coordinates in atom-type order."""
@@ -133,19 +159,20 @@ def run_mace_relax(ind_no):
     s = G["POP_STRUC"].POPULATION[ind_no]
 
     model_path = resolve_mace_model(ORG)
-    device = getattr(ORG, "maceDevice", None)
+    opts = mace_relax_options(ORG)
+    device = opts["device"]
     if not device:
         import torch
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
-    optimizer = str(getattr(ORG, "maceOptimizer", "bfgs") or "bfgs").lower()
-    if optimizer not in _OPTIMIZERS:
-        console_print(f"  Warning: unknown maceOptimizer {optimizer!r}, using bfgs")
-        optimizer = "bfgs"
-    eps = float(getattr(ORG, "maceEps", 0.05))
-    max_step = int(getattr(ORG, "maceMaxStep", 500))
-    max_move = float(getattr(ORG, "maceMaxMove", 0.1))
-    pressure = float(getattr(ORG, "ExternalPressure", 0.0) or 0.0)
+    optimizer = opts["optimizer"]
+    raw_optimizer = str(getattr(ORG, "maceOptimizer", "bfgs") or "bfgs").lower()
+    if raw_optimizer not in _OPTIMIZERS:
+        console_print(f"  Warning: unknown maceOptimizer {raw_optimizer!r}, using bfgs")
+    eps = opts["eps"]
+    max_step = int(getattr(ORG, "maceMaxStep", _MACE_DEFAULTS["max_step"]))
+    max_move = opts["max_move"]
+    pressure = opts["pressure"]
 
     atoms = _atoms(s, list(getattr(ORG, "atomType", [])))
     calc = _mace_calculator(model_path, device)

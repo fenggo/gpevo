@@ -303,6 +303,20 @@ def test_run_mace_relax_requires_potential(tmp_path, monkeypatch):
         module.run_mace_relax(0)
 
 
+def test_mace_relax_options_shared_with_calcdata():
+    """Both relaxation paths read the same code-5 knobs from one helper."""
+    import gpevo.FunctionFolder.AbinitCode.Write_MACE as module
+
+    ORG = struct(maceDevice="cpu", maceOptimizer="lbfgs", maceEps=0.02,
+                 maceMaxMove=0.3, ExternalPressure=2.0)
+    assert module.mace_relax_options(ORG) == {
+        "device": "cpu", "optimizer": "lbfgs", "eps": 0.02,
+        "max_move": 0.3, "pressure": 2.0}
+    assert module.mace_relax_options() == {
+        "device": None, "optimizer": "bfgs", "eps": 0.05,
+        "max_move": 0.1, "pressure": 0.0}
+
+
 def test_mace_calculator_is_cached_per_model_and_device(tmp_path, monkeypatch):
     """One GPU-resident model per (model, device), not one per structure."""
     import gpevo.FunctionFolder.AbinitCode.Write_MACE as module

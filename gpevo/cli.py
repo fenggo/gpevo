@@ -165,13 +165,16 @@ def _build_parser():
                               help="MACE potential (default: Specific/mace_pot.model)")
     parser_cdata.add_argument("--mace-device", default=None,
                               help="MACE device (default: cuda if available, else cpu)")
-    parser_cdata.add_argument("--mace-optimizer", default="bfgs",
+    parser_cdata.add_argument("--mace-optimizer", default=None,
                               choices=("bfgs", "lbfgs", "fire"),
-                              help="ASE optimizer for MACE relaxation")
-    parser_cdata.add_argument("--mace-eps", type=float, default=0.05,
-                              help="MACE force convergence threshold (eV/A)")
-    parser_cdata.add_argument("--mace-max-move", type=float, default=0.06,
-                              help="maximum MACE atom step (not used by FIRE)")
+                              help="ASE optimizer for MACE relaxation "
+                                   "(default: INPUT.txt code-5 value)")
+    parser_cdata.add_argument("--mace-eps", type=float, default=None,
+                              help="MACE force convergence threshold (eV/A); "
+                                   "default: INPUT.txt code-5 value")
+    parser_cdata.add_argument("--mace-max-move", type=float, default=None,
+                              help="maximum MACE atom step (not used by FIRE); "
+                                   "default: INPUT.txt code-5 value")
     parser_cdata.add_argument("--irff-libfile", default=None,
                               help="ReaxFF potential (default: Specific/ffield.json)")
     parser_cdata.add_argument("--irff-nn", type=int, choices=(0, 1), default=None,

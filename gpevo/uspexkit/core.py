@@ -489,10 +489,12 @@ def gp(tolerance=0.005,step=1000,n=1,b=1.5,u=0.04,f=1,dat='data',dft=0,den=1.82,
     density = masses/volume/0.602214129
     atoms.calc = SinglePointCalculator(atoms,energy=e[0])
 
+    sc = 1.0
     if f==1:
        feature = np.array([e[0],e[1],e[5],e[8],e[10],e_cho[11],e_chn[11],e_chc[11],e[12],density])
     elif f==2:
        nmol = get_nmol(atoms)
+       sc = float(nmol)
        feature = np.array([e[0],e[1],e[5],e[8],e[10],e_cho[11],e_chn[11],e_chc[11],e[12],density], dtype=float)
        feature[:-1] /= nmol      # 能量项按分子数平均, 密度(末位)不变
     else:
@@ -503,7 +505,10 @@ def gp(tolerance=0.005,step=1000,n=1,b=1.5,u=0.04,f=1,dat='data',dft=0,den=1.82,
     # The database trajectory used to be read here too; nothing below uses it,
     # so a per-structure call no longer pays for it.
     d      = data[:,1:]    # 去掉索引
-    # f==2 只对查询 feature 做 nmol 平均, 训练数据 d 保持原始总能量不动
+    # f==2: calcdata already divides every feature_mlp.csv energy term by
+    # nmol when writing the training rows, so d is on the same nmol-averaged
+    # scale as feature.  Never divide d again; the DFT-append block below
+    # must write its energy label with the same scaling (energy / sc).
 
     ### prepare data 
     X_raw  = d
@@ -594,11 +599,13 @@ def gp(tolerance=0.005,step=1000,n=1,b=1.5,u=0.04,f=1,dat='data',dft=0,den=1.82,
 
                        # add structure to database
                        # chdir(data_dir)
+                       # feature is already nmol-averaged for f==2, matching
+                       # calcdata's feature_mlp.csv rows.
                        with open(f"../{dat}/feature_mlp.csv", "a") as fd:
                             print(f"{id_},{feature[0]},{feature[1]},{feature[2]},{feature[3]},"
                                   f"{feature[4]},{feature[5]},{feature[6]},{feature[7]},{feature[8]},{feature[9]}", file=fd)
                        with open(f"../{dat}/feature.csv", "a") as fd:
-                            print(f"{id_},{energy},{feature[1]},{feature[2]},"
+                            print(f"{id_},{energy / sc},{feature[1]},{feature[2]},"
                                   f"{feature[3]},{feature[4]},{feature[5]},{feature[6]},{feature[7]},{feature[8]},{density_}",
                                   file=fd)
 
@@ -728,15 +735,46 @@ def resolve_irff_libfile(libfile=None):
         "ReaxFF potential not found; looked in " + ", ".join(candidates))
 
 
+def _code5_org(input_file="../INPUT.txt"):
+    """The search's INPUT.txt code-5 knobs for ``calcdata --c mace``.
+
+    calcdata runs in <run>/data, so INPUT.txt is ../INPUT.txt.  Only the knobs
+    ``mace_relax_options`` reads are picked up; a missing or unparseable INPUT
+    falls back to the code-5 defaults.
+    """
+    from gpevo.runtime import struct
+    from gpevo.inputparser import InputParser
+
+    ORG = struct()
+    if not exists(input_file):
+        return ORG
+    try:
+        p = InputParser(input_file)
+    except OSError:
+        return ORG
+    for key in ("maceDevice", "maceOptimizer"):
+        value = p.option(key)
+        if value:
+            setattr(ORG, key, str(value))
+    for key in ("maceEps", "maceMaxMove", "ExternalPressure"):
+        value = p.option(key)
+        if value is not None:
+            try:
+                setattr(ORG, key, float(value))
+            except (TypeError, ValueError):
+                pass
+    return ORG
+
+
 def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
-             max_step=500, max_move=0.06, pressure=0.0, logfile="aserelax.log"):
+             max_step=500, max_move=0.1, pressure=0.0, logfile="aserelax.log"):
     """Relax one Atoms with MACE (ASE optimizer + cell filter).
 
     Returns a *copy* of *atoms* at the relaxed geometry.  Feature extraction
     is deliberately left to the caller (``get_feature`` for GULP) so no
     additional geometry optimisation happens during feature calculation.
     """
-    from ase.filters import FrechetCellFilter
+    from ase.filters import ExpCellFilter
     from ase.optimize import BFGS, FIRE, LBFGS
     from ase.units import GPa
     from gpevo.FunctionFolder.AbinitCode.Write_MACE import (
@@ -755,14 +793,12 @@ def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
     calc = _mace_calculator(model_path, device)
     calc.reset()                # drop the previous structure's cached results
     atoms.calc = calc
-    # ExpCellFilter is deprecated in ASE and its log-strain cell forces are
-    # poorly conditioned (they can be ~100x too large, blowing up the cell on
-    # the first BFGS step).  FrechetCellFilter converges reliably instead.
-    ucf = FrechetCellFilter(atoms, scalar_pressure=float(pressure) * GPa)
+    # Same cell filter as abinitioCode 5 (Write_MACE.run_mace_relax), so the
+    # training database and the search relax with identical settings.
+    ucf = ExpCellFilter(atoms, scalar_pressure=float(pressure) * GPa)
     kwargs = {"logfile": logfile}
     if opt_cls.__name__ != "FIRE":
         kwargs["maxstep"] = float(max_move)
-        kwargs["alpha"] = 30.0  # softer initial Hessian -> larger, stable steps
     opt = opt_cls(ucf, **kwargs)
     try:
         opt.run(fmax=float(eps), steps=int(max_step))
@@ -822,8 +858,8 @@ def irff_opt(atoms, libfile=None, nn=None, optimizer="bfgs", eps=0.05,
 
 
 def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='irff',
-             maceModel=None, maceDevice=None, maceOptimizer="bfgs",
-             maceEps=0.05, maceMaxMove=0.1,
+             maceModel=None, maceDevice=None, maceOptimizer=None,
+             maceEps=None, maceMaxMove=None,
              irffLibfile=None, irffNN=None, irffOptimizer="bfgs",
              irffEps=0.05, irffMaxMove=0.1, irffBackend='ase'):
     ''' c: calculator, which potential relaxes the geometry -- 'nn' (GULP
@@ -859,9 +895,22 @@ def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='irff',
         elif c=='mtp':
            atoms = lammps_opt_mtp(atoms=atoms,step=step,n=n,lib='pot.almtp')
         elif c=='mace':
-           atoms = mace_opt(atoms, model=maceModel, device=maceDevice,
-                            optimizer=maceOptimizer, eps=maceEps,
-                            max_step=step, max_move=maceMaxMove)
+           # Same relaxation settings as abinitioCode 5 in ../INPUT.txt;
+           # explicit CLI options override them.  --step stays calcdata's own
+           # max_step (default 1000).
+           from gpevo.FunctionFolder.AbinitCode.Write_MACE import (
+               mace_relax_options, _OPTIMIZERS)
+           opts = mace_relax_options(_code5_org())
+           if maceDevice is not None:
+               opts["device"] = maceDevice
+           if maceOptimizer is not None:
+               optimizer = str(maceOptimizer).lower()
+               opts["optimizer"] = optimizer if optimizer in _OPTIMIZERS else "bfgs"
+           if maceEps is not None:
+               opts["eps"] = float(maceEps)
+           if maceMaxMove is not None:
+               opts["max_move"] = float(maceMaxMove)
+           atoms = mace_opt(atoms, model=maceModel, max_step=step, **opts)
         elif c=='irff':
            atoms = irff_opt(atoms, libfile=irffLibfile, nn=irffNN,
                             optimizer=irffOptimizer, eps=irffEps,
@@ -1326,7 +1375,9 @@ def pred(t="Individuals.traj", g=None, gen=None, f=1, den=1.88, ids=None,x=-1,
     assert exists("structures.traj"), "Error, datafile not found in data directory!"
     data  = np.loadtxt("feature_mlp.csv", delimiter=",", skiprows=1)
     data_ = np.loadtxt("feature.csv", delimiter=",", skiprows=1)
-    # f==2 只对查询 feature 做 nmol 平均, 训练数据 X_raw 保持原始总能量不动
+    # f==2: calcdata already nmol-averaged the training rows in
+    # feature_mlp.csv; only the query feature is averaged here, X_raw must
+    # not be divided again.
     X_raw = data[:, 1:]
     D     = X_raw
     y     = data_[:, -1]

@@ -47,6 +47,85 @@ def _add_rows(data_dir, n_rows, start=0):
                 fd.write("{}, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.9\n".format(i))
 
 
+@pytest.mark.parametrize("f, expected_label", [(1, -100.0), (2, -25.0)])
+def test_gp_dft_append_matches_calcdata_f2_scaling(tmp_path, monkeypatch,
+                                                    f, expected_label):
+    """f==2: DFT-appended labels use calcdata's nmol-averaged CSV scale.
+
+    calcdata writes feature_mlp.csv/feature.csv energy terms divided by nmol
+    for f=2, so the DFT row gp() appends must divide its raw DFT energy by the
+    same nmol; the feature columns are already averaged and must not be
+    divided again.
+    """
+    import gpevo.uspexkit.core as core
+    from ase import Atoms
+    from ase.calculators.singlepoint import SinglePointCalculator
+    from gpevo.FunctionFolder.AbinitCode.Write_MACE import _write_gulp_like
+
+    home = tmp_path / "home"
+    calc_dir = home / "CalcFold1"
+    data_dir = home / "data"
+    calc_dir.mkdir(parents=True)
+    data_dir.mkdir()
+    monkeypatch.chdir(calc_dir)
+
+    _write_db(data_dir, 2)
+    with open(calc_dir / "gp.csv", "w") as fd:
+        fd.write(",index,residual,density_min,density_gp,uncertainty,"
+                 "energy_min,eng_pred,uncertainty_eng,density_gp_updated,"
+                 "uncertainty_updated\n")
+        for i in range(2):
+            fd.write(f"{i},0,0.0,0.5,0.5,0.5,0.0,0.0,0.0,0.0,0.0\n")
+
+    atoms = Atoms("H2", positions=[[0, 0, 0], [0, 0, 0.74]],
+                  cell=[8.0] * 3, pbc=True)
+    _write_gulp_like(atoms, -12.5)
+    atoms_opt = atoms.copy()
+    atoms_opt.calc = SinglePointCalculator(atoms_opt, energy=-100.0)
+
+    monkeypatch.setattr(core, "get_irff_feature",
+                        lambda a, **k: tuple(np.arange(13, dtype=float)
+                                             for _ in range(4)))
+    monkeypatch.setattr(core, "get_nmol", lambda a: 4)
+    monkeypatch.setattr(core, "raw_residual",
+                        lambda feature, d, scaler: (np.array([0.0]), 0,
+                                                     np.zeros((1, 10))))
+    monkeypatch.setattr(core, "load_gaussian_process",
+                        lambda *a, **k: (object(), object()))
+    monkeypatch.setattr(core, "_gp_predict",
+                        lambda gpr, X: (np.array([2.0]), np.array([0.5])))
+    monkeypatch.setattr(core, "siesta_opt", lambda *a, **k: [atoms_opt])
+    monkeypatch.setattr(core.subprocess, "call", lambda *a, **k: 0)
+    monkeypatch.setattr(core, "TrajectoryWriter",
+                        lambda *a, **k: _NullContext())
+    monkeypatch.setattr(core, "write_output", lambda **k: None)
+    monkeypatch.setattr(core, "write_geometry", lambda **k: None)
+
+    core.gp(f=f, dft=1, dat="data", den=0.0, u=0.0, pop=0, optype=1,
+            id_=7, code="irff")
+
+    label = [float(x) for x in
+             (data_dir / "feature.csv").read_text().strip().splitlines()[-1].split(",")]
+    mlp = [float(x) for x in
+           (data_dir / "feature_mlp.csv").read_text().strip().splitlines()[-1].split(",")]
+    assert label[0] == 7
+    assert label[1] == pytest.approx(expected_label)
+    # e[1]/nmol and the other averaged energy terms stay on one scale
+    assert mlp[2] == pytest.approx((1.0 / 4) if f == 2 else 1.0)
+    assert label[2] == pytest.approx(mlp[2])
+
+
+class _NullContext:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def write(self, **kwargs):
+        pass
+
+
 def test_ei_log_is_written_into_the_results_folder(tmp_path):
     """It belongs to the run that produced it, so not to the home directory."""
     home = tmp_path / "home"

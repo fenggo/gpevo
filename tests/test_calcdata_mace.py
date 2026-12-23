@@ -120,6 +120,79 @@ def test_calcdata_nn_still_relaxes_with_reaxff(tmp_path, monkeypatch):
     assert calls == {"mace": 0, "opt": 1}
 
 
+def test_calcdata_mace_uses_input_code5_options(tmp_path, monkeypatch):
+    """calcdata --c mace relaxes with the search's INPUT.txt code-5 knobs."""
+    import gpevo.uspexkit.core as core
+
+    data = tmp_path / "data"
+    data.mkdir()
+    (tmp_path / "INPUT.txt").write_text(
+        "% abinitioCode\n5 5\n% ENDabinit\n"
+        "0.02 : maceEps\n"
+        "0.2 : maceMaxMove\n"
+        "fire : maceOptimizer\n"
+        "cpu : maceDevice\n"
+        "3.0 : ExternalPressure (GPa)\n")
+    monkeypatch.chdir(data)
+    _write_traj(data / "structures.traj")
+
+    opts = {}
+
+    def fake_mace(atoms, **kwargs):
+        opts.update(kwargs)
+        return atoms
+
+    monkeypatch.setattr(core, "mace_opt", fake_mace)
+    monkeypatch.setattr(core, "get_irff_feature",
+                        lambda a, **k: tuple(np.arange(13, dtype=float)
+                                             for _ in range(4)))
+    monkeypatch.setattr(core, "get_nmol", lambda a: 1)
+
+    core.calcdata(traj="structures.traj", n=1, c="mace", step=7)
+
+    assert opts["eps"] == 0.02
+    assert opts["max_move"] == 0.2
+    assert opts["optimizer"] == "fire"
+    assert opts["device"] == "cpu"
+    assert opts["pressure"] == 3.0
+    assert opts["max_step"] == 7       # calcdata's --step, not code-5's 500
+
+
+def test_calcdata_mace_cli_overrides_input(tmp_path, monkeypatch):
+    """An explicit CLI MACE option still wins over INPUT.txt."""
+    import gpevo.uspexkit.core as core
+
+    data = tmp_path / "data"
+    data.mkdir()
+    (tmp_path / "INPUT.txt").write_text("0.02 : maceEps\n0.2 : maceMaxMove\n")
+    monkeypatch.chdir(data)
+    _write_traj(data / "structures.traj")
+    opts = {}
+    monkeypatch.setattr(core, "mace_opt",
+                        lambda atoms, **kwargs: (opts.update(kwargs) or atoms))
+    monkeypatch.setattr(core, "get_irff_feature",
+                        lambda a, **k: tuple(np.arange(13, dtype=float)
+                                             for _ in range(4)))
+    monkeypatch.setattr(core, "get_nmol", lambda a: 1)
+
+    core.calcdata(traj="structures.traj", n=1, c="mace", step=7,
+                  maceEps=0.07, maceMaxMove=0.4, maceOptimizer="lbfgs")
+
+    assert opts["eps"] == 0.07
+    assert opts["max_move"] == 0.4
+    assert opts["optimizer"] == "lbfgs"
+
+
+def test_cli_calcdata_mace_defaults_follow_input():
+    from gpevo.cli import _build_parser
+
+    args = _build_parser().parse_args(["calcdata", "--c=mace"])
+    assert args.mace_eps is None
+    assert args.mace_max_move is None
+    assert args.mace_optimizer is None
+    assert args.step == 1000
+
+
 def test_cli_calcdata_exposes_mace_options():
     from gpevo.cli import _build_parser
 
@@ -180,6 +253,7 @@ def test_mace_opt_reuses_shared_calculator_and_cleans_up(tmp_path, monkeypatch):
 
     class FakeFilter:
         def __init__(self, atoms, scalar_pressure=None):
+            seen["filter"] = "ExpCellFilter"
             self.atoms = atoms
 
     class FakeOpt:
@@ -189,7 +263,7 @@ def test_mace_opt_reuses_shared_calculator_and_cleans_up(tmp_path, monkeypatch):
         def run(self, fmax=None, steps=None):
             seen["run"] = (fmax, steps)
 
-    monkeypatch.setattr(ase.filters, "FrechetCellFilter", FakeFilter)
+    monkeypatch.setattr(ase.filters, "ExpCellFilter", FakeFilter)
     monkeypatch.setattr(ase.optimize, "BFGS", FakeOpt)
 
     atoms = Atoms("H2", positions=[[0, 0, 0], [0, 0, 0.74]],
@@ -200,4 +274,4 @@ def test_mace_opt_reuses_shared_calculator_and_cleans_up(tmp_path, monkeypatch):
     assert relaxed.calc is None
     assert calc.atoms is None
     assert seen == {"path": "mace_pot.model", "run": (0.07, 7),
-                    "released": "cpu"}
+                    "released": "cpu", "filter": "ExpCellFilter"}
