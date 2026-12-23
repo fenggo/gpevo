@@ -110,3 +110,10 @@ gpbackend : sklearn
 - MACE 弛豫是可选功能，惰性导入，需另行安装 torch/mace；包内不含，也不含 `Specific/mace_pot.model`。
 - 约束：x86_64 Linux、内核 ≥ 3.2。glibc/Fortran/MPI 全部随包，目标机 2.28–2.32 可跑；主包 conda/PyPI 部分按老 (sysroot 2.17) ABI 发布。
 - 不含 GPU 支持（无 torch）。仓库后续改动不会自动进入包，需重新打包。
+## 切到普通用户运行
+id feng 2>/dev/null || useradd -m -s /bin/bash gpevo     # 没有就建一个
+su - gpevo                                               # 或 su - feng
+cd ~
+source /private/gpevo-offline/gpevo-tools/env.sh /private/gpevo-offline/gpevo
+echo | gulp | grep 'Version ='
+
