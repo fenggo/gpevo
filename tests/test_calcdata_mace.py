@@ -157,3 +157,47 @@ def test_cli_calcdata_dispatch_passes_mace_options(monkeypatch):
     assert captured["c"] == "mace"
     assert captured["maceEps"] == 0.03
     assert captured["code"] == "irff"
+
+
+def test_mace_opt_reuses_shared_calculator_and_cleans_up(tmp_path, monkeypatch):
+    import ase.filters
+    import ase.optimize
+    import gpevo.uspexkit.core as core
+    import gpevo.FunctionFolder.AbinitCode.Write_MACE as module
+    from test_mace_relax import _ConstCalc
+
+    monkeypatch.chdir(tmp_path)
+    calc = _ConstCalc()
+    seen = {}
+
+    monkeypatch.setattr(core, "resolve_mace_model",
+                        lambda model=None: "mace_pot.model")
+    monkeypatch.setattr(module, "_mace_calculator",
+                        lambda path, device: (seen.__setitem__("path", path)
+                                               or calc))
+    monkeypatch.setattr(module, "_release_memory",
+                        lambda device=None: seen.__setitem__("released", device))
+
+    class FakeFilter:
+        def __init__(self, atoms, scalar_pressure=None):
+            self.atoms = atoms
+
+    class FakeOpt:
+        def __init__(self, atoms, **kwargs):
+            self.atoms = atoms
+
+        def run(self, fmax=None, steps=None):
+            seen["run"] = (fmax, steps)
+
+    monkeypatch.setattr(ase.filters, "FrechetCellFilter", FakeFilter)
+    monkeypatch.setattr(ase.optimize, "BFGS", FakeOpt)
+
+    atoms = Atoms("H2", positions=[[0, 0, 0], [0, 0, 0.74]],
+                  cell=[8.0, 8.0, 8.0], pbc=True)
+    relaxed = core.mace_opt(atoms, device="cpu", eps=0.07, max_step=7)
+
+    assert relaxed is not atoms
+    assert relaxed.calc is None
+    assert calc.atoms is None
+    assert seen == {"path": "mace_pot.model", "run": (0.07, 7),
+                    "released": "cpu"}

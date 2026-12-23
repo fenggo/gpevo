@@ -11,6 +11,7 @@ selects code 5 must not need torch/mace installed.
 """
 from __future__ import annotations
 
+import gc
 import os
 import shutil
 
@@ -84,11 +85,46 @@ def resolve_mace_model(ORG):
     return model_path
 
 
-def _mace_calculator(model_path, device):
-    """Create the MACE ASE calculator; isolated so tests can stub it."""
-    from mace.calculators import MACECalculator
+# MACECalculator.__init__ does torch.load(map_location=device) + model.to(device),
+# so every construction puts a full GPU-resident copy of the model on the device.
+# The EA loop is a single long-lived process (EA_310.py), so keying a cache by
+# the model/device pair loads the potential exactly once per run.
+_CALCULATOR_CACHE = {}
 
-    return MACECalculator(model_paths=model_path, device=device)
+
+def _mace_calculator(model_path, device):
+    """Return the process-wide MACE calculator for (model_path, device).
+
+    Isolated so tests can stub it.  ``core.mace_opt`` goes through here too.
+    """
+    key = (os.path.abspath(model_path), str(device))
+    calc = _CALCULATOR_CACHE.get(key)
+    if calc is None:
+        from mace.calculators import MACECalculator
+
+        calc = MACECalculator(model_paths=model_path, device=device)
+        _CALCULATOR_CACHE[key] = calc
+    return calc
+
+
+def _release_memory(device=None):
+    """Collect ASE optimizer cycles and release cached CUDA blocks.
+
+    An ASE Dynamics keeps a bound method in ``self.observers`` (a reference
+    cycle with its atoms), and the CUDA caching allocator never returns freed
+    activation blocks to the driver.  Without this, a long run shows a
+    monotonically rising nvidia-smi reading even with a cached calculator.
+    ``empty_cache`` is CUDA-only so a CPU run never initialises a CUDA context.
+    """
+    gc.collect()
+    if not str(device).startswith("cuda"):
+        return
+    try:
+        import torch
+    except ImportError:
+        return
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 
 def run_mace_relax(ind_no):
@@ -112,20 +148,31 @@ def run_mace_relax(ind_no):
     pressure = float(getattr(ORG, "ExternalPressure", 0.0) or 0.0)
 
     atoms = _atoms(s, list(getattr(ORG, "atomType", [])))
-    atoms.calc = _mace_calculator(model_path, device)
+    calc = _mace_calculator(model_path, device)
+    calc.reset()                # drop the previous structure's cached results
+    atoms.calc = calc
 
-    from ase.filters import ExpCellFilter
+    from ase.filters import FrechetCellFilter
     from ase.optimize import BFGS, FIRE, LBFGS
     from ase.units import GPa
 
     opt_cls = {"bfgs": BFGS, "lbfgs": LBFGS, "fire": FIRE}[optimizer]
-    ucf = ExpCellFilter(atoms, scalar_pressure=pressure * GPa)
-    kwargs = {"logfile": "aserelax.log", "trajectory": "calc.traj"}
+    # ExpCellFilter's log-strain cell forces are poorly conditioned and can
+    # blow the cell up on the first BFGS step (see core.mace_opt).
+    ucf = FrechetCellFilter(atoms, scalar_pressure=pressure * GPa)
+    # No trajectory: ASE attaches a bound-method observer to the optimizer,
+    # which keeps atoms (and the shared calculator) alive in a GC cycle.
+    kwargs = {"logfile": "aserelax.log"}
     if opt_cls.__name__ != "FIRE":
         kwargs["maxstep"] = max_move
-    opt_cls(ucf, **kwargs).run(fmax=eps, steps=max_step)
-
-    energy = float(atoms.get_potential_energy())
-    _write_gulp_like(atoms, energy)
-    atoms.calc = None
+    opt = opt_cls(ucf, **kwargs)
+    try:
+        opt.run(fmax=eps, steps=max_step)
+        energy = float(atoms.get_potential_energy())
+        _write_gulp_like(atoms, energy)
+    finally:
+        atoms.calc = None
+        calc.reset()
+        del opt, ucf, atoms
+        _release_memory(device)
     return energy

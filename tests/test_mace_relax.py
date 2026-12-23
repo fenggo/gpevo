@@ -7,13 +7,38 @@ is a thin ASE call in Write_MACE.run_mace_relax.
 """
 from __future__ import annotations
 
+import sys
+import types
+
 import numpy as np
 import pytest
 from ase import Atoms
+from ase.calculators.calculator import Calculator, all_changes
 
 from gpevo.runtime import G, struct
 from gpevo.FunctionFolder.AbinitCode.Write_MACE import _write_gulp_like
 from gpevo.FunctionFolder.USPEX.src.gp_ml import gp_feature_code
+
+
+class _ConstCalc(Calculator):
+    """Stub MACE calculator with the ASE reset/results protocol."""
+
+    implemented_properties = ["energy", "forces", "stress"]
+
+    def __init__(self):
+        Calculator.__init__(self)
+        self.resets = 0
+
+    def calculate(self, atoms=None, properties=None,
+                  system_changes=all_changes):
+        Calculator.calculate(self, atoms, properties, system_changes)
+        self.results = {"energy": -123.456,
+                        "forces": np.zeros((len(self.atoms), 3)),
+                        "stress": np.zeros(6)}
+
+    def reset(self):
+        Calculator.reset(self)
+        self.resets += 1
 
 
 def test_gulp_like_output_roundtrip(tmp_path, monkeypatch):
@@ -276,3 +301,103 @@ def test_run_mace_relax_requires_potential(tmp_path, monkeypatch):
 
     with pytest.raises(FileNotFoundError, match="Specific/mace_pot.model"):
         module.run_mace_relax(0)
+
+
+def test_mace_calculator_is_cached_per_model_and_device(tmp_path, monkeypatch):
+    """One GPU-resident model per (model, device), not one per structure."""
+    import gpevo.FunctionFolder.AbinitCode.Write_MACE as module
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(module, "_CALCULATOR_CACHE", {})
+    built = []
+
+    class FakeMACECalculator:
+        def __init__(self, model_paths, device):
+            built.append((model_paths, device))
+
+    # Stub the optional mace package without importing it.
+    fake_pkg = types.ModuleType("mace")
+    fake_calcs = types.ModuleType("mace.calculators")
+    fake_calcs.MACECalculator = FakeMACECalculator
+    fake_pkg.calculators = fake_calcs
+    monkeypatch.setitem(sys.modules, "mace", fake_pkg)
+    monkeypatch.setitem(sys.modules, "mace.calculators", fake_calcs)
+
+    first = module._mace_calculator("mace_pot.model", "cpu")
+    assert module._mace_calculator("mace_pot.model", "cpu") is first
+    assert module._mace_calculator("other.model", "cpu") is not first
+    assert module._mace_calculator("mace_pot.model", "cuda") is not first
+    assert len(built) == 3
+
+
+def test_release_memory_only_empties_cuda_cache_for_cuda(monkeypatch):
+    import torch
+    import gpevo.FunctionFolder.AbinitCode.Write_MACE as module
+
+    calls = []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "empty_cache",
+                        lambda: calls.append(1))
+
+    module._release_memory("cpu")       # must not initialise a CUDA context
+    module._release_memory("cuda")
+    assert calls == [1]
+
+
+def test_run_mace_relax_reuses_calculator_and_cleans_up(tmp_path, monkeypatch):
+    import ase.filters
+    import ase.optimize
+    from ase.units import GPa
+    import gpevo.FunctionFolder.AbinitCode.Write_MACE as module
+
+    monkeypatch.chdir(tmp_path)
+    scaled = np.array([[0.1, 0.1, 0.1], [0.2, 0.2, 0.2]])
+    monkeypatch.setitem(G, "ORG_STRUC", struct(
+        homePath=str(tmp_path), atomType=[6], abinitioCode=[5],
+        maceDevice="cpu", maceEps=0.07, maceMaxStep=7, maceMaxMove=0.2,
+        ExternalPressure=1.0))
+    monkeypatch.setitem(G, "POP_STRUC", struct(POPULATION=[struct(
+        numIons=[2], LATTICE=np.eye(3) * 10.0, COORDINATES=scaled)]))
+    monkeypatch.setattr(module, "resolve_mace_model",
+                        lambda ORG: "mace_pot.model")
+
+    calc = _ConstCalc()
+    calls, releases, seen = [], [], {}
+
+    def fake_calculator(path, device):
+        calls.append((path, device))
+        return calc
+
+    monkeypatch.setattr(module, "_mace_calculator", fake_calculator)
+    monkeypatch.setattr(module, "_release_memory",
+                        lambda device=None: releases.append(device))
+
+    class FakeFilter:
+        def __init__(self, atoms, scalar_pressure=None):
+            seen["pressure"] = scalar_pressure
+            seen["atoms"] = atoms
+            self.atoms = atoms
+
+    class FakeOpt:
+        def __init__(self, atoms, **kwargs):
+            seen["init"] = kwargs
+            self.atoms = atoms
+
+        def run(self, fmax=None, steps=None):
+            seen["run"] = (fmax, steps)
+
+    monkeypatch.setattr(ase.filters, "FrechetCellFilter", FakeFilter)
+    monkeypatch.setattr(ase.optimize, "BFGS", FakeOpt)
+
+    assert module.run_mace_relax(0) == pytest.approx(-123.456)
+    assert module.run_mace_relax(0) == pytest.approx(-123.456)
+
+    assert calls == [("mace_pot.model", "cpu")] * 2
+    assert releases == ["cpu", "cpu"]
+    assert calc.resets == 4          # before/after each relaxation
+    assert calc.atoms is None
+    assert seen["atoms"].calc is None
+    assert "trajectory" not in seen["init"]
+    assert seen["pressure"] == pytest.approx(1.0 * GPa)
+    assert seen["run"] == (0.07, 7)
+    assert seen["init"]["maxstep"] == pytest.approx(0.2)

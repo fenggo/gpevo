@@ -740,7 +740,7 @@ def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
     from ase.optimize import BFGS, FIRE, LBFGS
     from ase.units import GPa
     from gpevo.FunctionFolder.AbinitCode.Write_MACE import (
-        _mace_calculator, _OPTIMIZERS)
+        _mace_calculator, _release_memory, _OPTIMIZERS)
 
     model_path = resolve_mace_model(model)
     if device is None:
@@ -752,7 +752,9 @@ def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
     opt_cls = {"bfgs": BFGS, "lbfgs": LBFGS, "fire": FIRE}[optimizer]
 
     atoms = atoms.copy()
-    atoms.calc = _mace_calculator(model_path, device)
+    calc = _mace_calculator(model_path, device)
+    calc.reset()                # drop the previous structure's cached results
+    atoms.calc = calc
     # ExpCellFilter is deprecated in ASE and its log-strain cell forces are
     # poorly conditioned (they can be ~100x too large, blowing up the cell on
     # the first BFGS step).  FrechetCellFilter converges reliably instead.
@@ -761,8 +763,14 @@ def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
     if opt_cls.__name__ != "FIRE":
         kwargs["maxstep"] = float(max_move)
         kwargs["alpha"] = 30.0  # softer initial Hessian -> larger, stable steps
-    opt_cls(ucf, **kwargs).run(fmax=float(eps), steps=int(max_step))
-    atoms.calc = None
+    opt = opt_cls(ucf, **kwargs)
+    try:
+        opt.run(fmax=float(eps), steps=int(max_step))
+    finally:
+        atoms.calc = None
+        calc.reset()
+        del opt, ucf
+        _release_memory(device)
     return atoms
 
 
