@@ -390,7 +390,7 @@ gpevo calcdata --c mace  # 用 MACE 弛豫重算训练数据库（见下）
 LAMMPS MTP（`--c mtp`）：
 
 ```bash
-gpevo calcdata -t structures.traj --c mace --code gulp \
+gpevo calcdata -t structures.traj --c mace \
     --mace-eps 0.05 --mace-max-step 500
 ```
 
@@ -400,25 +400,29 @@ MACE 弛豫用 ASE `ExpCellFilter`（原子 + 晶格联合优化）配 BFGS/LBFG
 仓库自带的 `Specific/mace_pot.model`。`--mace-device` 默认有 cuda 用 cuda，
 否则 cpu。
 
-**GULP 提特征时不再做几何结构优化**：`--code gulp`（默认）是 GULP 的单点
-`gradient` 计算（`get_feature()`），不调用 `opt()`、不改几何，因此 10 维特征描述
-的就是 MACE 弛豫后的几何，与主程序 `abinitioCode 5` 弛豫后 GP 步的口径一致。
-`--code lammps` 作为备选保留，但要注意它的 LAMMPS 输入在打印能量分量前会跑
-一次 `minimize`，这条路径不会保持 MACE 的几何。GULP 提特征需要工作目录下有
-`reaxff_nn.lib`（三个 `reaxff_nn_{cho,chn,chc}.lib` 氢键库启动时强制重新生成），
-LAMMPS 需要 `ffield`。
+**提特征时不再做几何结构优化**：`--code irff`（默认）直接在进程内调用
+`irff.irff.IRFF.feature_vector()` 做单点 ReaxFF 能量分解，不调用 `opt()`、
+不改几何，也不启动 GULP/LAMMPS 或生成 `reaxff_nn_ch*.lib`。势文件与 `--c irff`
+弛豫共用 `--irff-libfile`（默认 `Specific/ffield.json`）；总能量只取 13 个分量
+求和、**不加 zpe**，三个氢键特征按 GULP `generate_hbond_lib(hbond_energy=-10)`
+的口径（目标 C-H-X 的 `Dehb` 设为 -10 kcal/mol，其余氢键项为 0）复现。
+`--code gulp` / `--code lammps` 作为备选保留：GULP 是单点 `gradient` 计算
+（`get_feature()`），需要工作目录下的 `reaxff_nn.lib`（三个
+`reaxff_nn_{cho,chn,chc}.lib` 氢键库启动时强制重新生成）；LAMMPS 的输入在
+打印能量分量前会跑一次 `minimize`，不会保持 MACE 的几何，且需要 `ffield`。
 
 MACE 相关参数：`--mace-optimizer`、`--mace-eps`（力收敛阈值 `fmax`）、
 `--mace-max-step`（优化步数）、`--mace-max-move`（单步最大原子位移，FIRE 不用）。
 `--step` 设置 `--c nn` / `--c mtp` 的弛豫步数（以及 `--code lammps` 时 LAMMPS
-提特征的 `minimize` 步数），MACE 弛豫用 `--mace-max-step`；`--n` 是提特征时
-GULP/LAMMPS 的 MPI 核数；`--f` 选特征模式（1 = 原始总能量，2 = 能量项按分子数平均）。
+提特征的 `minimize` 步数），MACE 弛豫用 `--mace-max-step`；`--n` 是 `--code gulp`
+/ `lammps` 提特征时的 MPI 核数（irff 特征不需要 MPI）；`--f` 选特征模式
+（1 = 原始总能量，2 = 能量项按分子数平均）。
 
 `--c irff` 则用 I-ReaxFF 原生 ASE calculator（`irff.irff.IRFF`）弛豫：ReaxFF-nn
 解析力/应力，不需要 GULP 可执行文件、不提交外部作业：
 
 ```bash
-gpevo calcdata -t structures.traj --c irff --code gulp \
+gpevo calcdata -t structures.traj --c irff \
     --irff-eps 0.05 --irff-max-step 500
 ```
 
@@ -426,9 +430,9 @@ gpevo calcdata -t structures.traj --c irff --code gulp \
 `--irff-libfile`、`./Specific/ffield.json`、`../Specific/ffield.json`、
 仓库自带的 `Specific/ffield.json`。`--irff-nn 0` 改用普通 ReaxFF；
 `--irff-optimizer` / `--irff-eps` / `--irff-max-step` / `--irff-max-move` 与
-MACE 参数含义相同。特征仍是上面的 GULP 单点计算。需要 `irff` 包
-（`pip install irff`）；缺它时只有 `--c irff` 和 `abinitioCode 1` 会失败，
-其余路径不受影响。
+MACE 参数含义相同。特征和弛豫都通过 `irff` 完成（默认 `--code irff`）；
+需要 `irff` 包（`pip install irff`），缺它时 `--c irff` 以及所有默认特征
+路径都会失败，可用 `--code gulp` 回退到 GULP 特征。
 
 #### 主程序里的进程内弛豫（`abinitioCode 1` / `5`）
 
@@ -453,16 +457,17 @@ MACE 参数含义相同。特征仍是上面的 GULP 单点计算。需要 `irff
 | `irffMaxMove` | `0.1` | 单步最大原子位移（FIRE 不用） |
 
 弛豫写出和 code 5（MACE）一样的 GULP 风格 `optimized.structure` + `output`，
-现有 `Read_GULP` 路径和 GP 步无需改动。进程内弛豫后，10 维 ReaxFF 特征是在
-弛豫几何上做 **GULP 单点**计算；`gpFeatureCode` 选后端（同 code 5：`3` = GULP
-默认，`4` = LAMMPS）。注意：
+现有 `Read_GULP` 路径和 GP 步无需改动。进程内弛豫后（以及所有弛豫后端），
+10 维 ReaxFF 特征默认在弛豫几何上做 **irff 单点**计算（不加 zpe，氢键探针
+口径同上）；INPUT `gpFeatureCode` 选后端：`5`/`irff`（默认）= irff，
+`3` = GULP，`4` = LAMMPS，`irffLibfile` / `irffNN` 同时传给特征计算。注意：
 
 - 用 `whichCluster 0`（非并行）。code 1/5 不发外部作业命令，但进程内跳过的
   逻辑只在这个平台上完整。
 - `OUTPUT.txt` 里 code 1 显示为 `ReaxFF-nn`。标签仅用于展示（保持 14 字符
   宽以对齐 K-resolution 列），不影响分派。
-- `IRFF` 能量含原子参考 `zpe` 偏移，绝对能量与 GULP ReaxFF 不同；同一 code
-  内排序不受影响，跨 code 1/3/5 比较会有常量偏移。
+- `IRFF` 弛豫能量含原子参考 `zpe` 偏移，绝对能量与 GULP ReaxFF 不同；特征
+  里的总能量已显式扣除 `zpe`。跨 code 1/3/5 的弛豫能量比较会有常量偏移。
 - irff 的 ReaxFF-nn 块覆盖 C/H/O/N；其它元素会静默降级成普通 ReaxFF（会打警告）。
 
 ### PyXtal 随机生成器（`generator : pyxtal`）

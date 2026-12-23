@@ -83,18 +83,20 @@ def test_code_exec_line_never_launches_vasp_for_code1():
     assert _code_exec_line(ORG, 5, 1) == ""
 
 
-def test_gp_feature_code_defaults_to_gulp_for_code1():
-    assert gp_feature_code(struct(abinitioCode=[1])) == 3
-    assert gp_feature_code(struct(abinitioCode=[1, 1])) == 3
-    assert gp_feature_code(struct(abinitioCode=[3, 1])) == 3
+def test_gp_feature_code_defaults_to_irff_for_code1():
+    assert gp_feature_code(struct(abinitioCode=[1])) == 5
+    assert gp_feature_code(struct(abinitioCode=[1, 1])) == 5
+    assert gp_feature_code(struct(abinitioCode=[3, 1])) == 5
 
 
 def test_gp_feature_code_obeys_unified_knob_for_code1():
     assert gp_feature_code(struct(abinitioCode=[1, 1], gpFeatureCode=4)) == 4
     assert gp_feature_code(struct(abinitioCode=[1, 1],
                                   gpFeatureCode="lammps")) == 4
-    # codes 3/4 keep their own backend regardless of the knob.
-    assert gp_feature_code(struct(abinitioCode=[3, 4], gpFeatureCode=3)) == 4
+    assert gp_feature_code(struct(abinitioCode=[1, 1],
+                                  gpFeatureCode="irff")) == 5
+    # The knob applies to every relaxation backend now.
+    assert gp_feature_code(struct(abinitioCode=[3, 4], gpFeatureCode=3)) == 3
 
 
 def test_input_knobs_parsed_from_input(tmp_path):
@@ -248,7 +250,7 @@ def test_irff_opt_smoke():
     assert np.all(np.isfinite(relaxed.cell.array))
 
 
-def test_calcdata_irff_uses_irff_opt_and_gulp_features(tmp_path, monkeypatch):
+def test_calcdata_irff_uses_irff_opt_and_irff_features(tmp_path, monkeypatch):
     from ase import Atoms as _Atoms
     from ase.calculators.singlepoint import SinglePointCalculator
     from ase.io.trajectory import TrajectoryWriter
@@ -262,7 +264,8 @@ def test_calcdata_irff_uses_irff_opt_and_gulp_features(tmp_path, monkeypatch):
     with TrajectoryWriter(str(tmp_path / "structures.traj"), "w") as traj:
         traj.write(atoms)
 
-    calls = {"irff": 0, "opt": 0, "get_feature": 0, "hbond": 0}
+    calls = {"irff": 0, "opt": 0, "get_feature": 0, "hbond": 0,
+             "irff_feature": 0}
     opts = {}
 
     def fake_irff(a, **kwargs):
@@ -281,12 +284,17 @@ def test_calcdata_irff_uses_irff_opt_and_gulp_features(tmp_path, monkeypatch):
                         lambda a, **k: calls.__setitem__(
                             "hbond", calls["hbond"] + 1)
                         or np.arange(13, dtype=float))
+    monkeypatch.setattr(core, "get_irff_feature",
+                        lambda a, **k: calls.__setitem__(
+                            "irff_feature", calls["irff_feature"] + 1)
+                        or tuple(np.arange(13, dtype=float) for _ in range(4)))
     monkeypatch.setattr(core, "get_nmol", lambda a: 1)
 
     core.calcdata(traj="structures.traj", n=1, c="irff",
                   irffEps=0.07, step=7)
 
-    assert calls == {"irff": 1, "opt": 0, "get_feature": 1, "hbond": 3}
+    assert calls == {"irff": 1, "opt": 0, "get_feature": 0, "hbond": 0,
+                     "irff_feature": 1}
     assert opts["eps"] == 0.07
     assert opts["max_step"] == 7
     mlp = (tmp_path / "feature_mlp.csv").read_text().splitlines()
@@ -324,4 +332,53 @@ def test_cli_calcdata_dispatch_passes_irff_options(monkeypatch):
     cli.main(["calcdata", "--c=irff", "--irff-eps=0.03"])
     assert captured["c"] == "irff"
     assert captured["irffEps"] == 0.03
-    assert captured["code"] == "gulp"
+    assert captured["code"] == "irff"
+
+
+def test_get_irff_feature_uses_irff_not_gulp(tmp_path, monkeypatch):
+    """Real single-point feature via irff: 4 x 14 components, no GULP call."""
+    from ase import Atoms as _Atoms
+    import gpevo.uspexkit.core as core
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(core, "get_feature",
+                        lambda *a, **k: pytest.fail("GULP feature called"))
+    a = _Atoms('CHO', positions=[[0, 0, 0], [1.1, 0, 0], [3.5, 0, 0]],
+               cell=[16, 16, 16], pbc=True)
+    e, e_cho, e_chn, e_chc = core.get_irff_feature(a)
+    assert len(e) == 14 and abs(e[0] - sum(e[1:])) < 1e-9
+    assert e[11] < 0.0
+    assert abs(e_cho[11]) > abs(e[11])
+    assert abs(e_chn[11]) < 1e-12 and abs(e_chc[11]) < 1e-12
+
+
+def test_calcdata_irff_code_gulp_still_uses_gulp(tmp_path, monkeypatch):
+    """Explicit --code=gulp remains available as an opt-in."""
+    from ase import Atoms as _Atoms
+    from ase.calculators.singlepoint import SinglePointCalculator
+    from ase.io.trajectory import TrajectoryWriter
+    import gpevo.uspexkit.core as core
+
+    monkeypatch.chdir(tmp_path)
+    atoms = _Atoms("H2", positions=[[0, 0, 0], [0, 0, 0.74]],
+                   cell=[8.0, 8.0, 8.0], pbc=True)
+    atoms.calc = SinglePointCalculator(atoms, energy=-12.5)
+    with TrajectoryWriter(str(tmp_path / "structures.traj"), "w") as traj:
+        traj.write(atoms)
+    calls = {"gulp": 0, "hbond": 0, "irff_feature": 0}
+    monkeypatch.setattr(core, "irff_opt", lambda a, **k: a)
+    monkeypatch.setattr(core, "get_feature",
+                        lambda a, **k: (calls.__setitem__(
+                            "gulp", calls["gulp"] + 1)
+                            or np.arange(13, dtype=float)))
+    monkeypatch.setattr(core, "get_hbond_feature",
+                        lambda a, **k: (calls.__setitem__(
+                            "hbond", calls["hbond"] + 1)
+                            or np.arange(13, dtype=float)))
+    monkeypatch.setattr(core, "get_irff_feature",
+                        lambda a, **k: calls.__setitem__(
+                            "irff_feature", calls["irff_feature"] + 1))
+    monkeypatch.setattr(core, "get_nmol", lambda a: 1)
+
+    core.calcdata(traj="structures.traj", n=1, c="irff", code="gulp")
+    assert calls == {"gulp": 1, "hbond": 3, "irff_feature": 0}

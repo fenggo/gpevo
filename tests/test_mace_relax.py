@@ -70,25 +70,27 @@ def test_submit_nonparallel_code5_skips_external_command(monkeypatch):
     assert not called
 
 
-def test_gp_feature_code_defaults_to_gulp_for_mace():
-    assert gp_feature_code(struct(abinitioCode=[3, 5])) == 3
-    assert gp_feature_code(struct(abinitioCode=[3, 4])) == 4
-    assert gp_feature_code(struct(abinitioCode=[3])) == 3
+def test_gp_feature_code_defaults_to_irff_for_mace():
+    assert gp_feature_code(struct(abinitioCode=[3, 5])) == 5
+    assert gp_feature_code(struct(abinitioCode=[3, 4])) == 5
+    assert gp_feature_code(struct(abinitioCode=[3])) == 5
     # ReaxFF-nn in-process relaxation (code 1) behaves like MACE.
-    assert gp_feature_code(struct(abinitioCode=[1, 1])) == 3
+    assert gp_feature_code(struct(abinitioCode=[1, 1])) == 5
 
 
 def test_gp_feature_code_obeys_unified_knob():
     assert gp_feature_code(struct(abinitioCode=[3, 5], gpFeatureCode=4)) == 4
     assert gp_feature_code(struct(abinitioCode=[3, 5], gpFeatureCode=3)) == 3
+    assert gp_feature_code(struct(abinitioCode=[3, 5], gpFeatureCode=5)) == 5
     assert gp_feature_code(struct(abinitioCode=[3, 5],
                                   gpFeatureCode="lammps")) == 4
     assert gp_feature_code(struct(abinitioCode=[3, 5],
-                                  gpFeatureCode="bogus")) == 3
-    # The knob applies to in-process relaxation (code 1/5); codes 3/4 keep
-    # their own backend.
+                                  gpFeatureCode="irff")) == 5
+    assert gp_feature_code(struct(abinitioCode=[3, 5],
+                                  gpFeatureCode="bogus")) == 5
+    # The knob applies to every relaxation backend.
     assert gp_feature_code(struct(abinitioCode=[1, 1], gpFeatureCode=4)) == 4
-    assert gp_feature_code(struct(abinitioCode=[3, 4], gpFeatureCode=3)) == 4
+    assert gp_feature_code(struct(abinitioCode=[3, 4], gpFeatureCode=3)) == 3
 
 
 def test_gp_feature_code_parsed_from_input(tmp_path):
@@ -120,7 +122,49 @@ def test_read_gulp_structure_roundtrip(tmp_path, monkeypatch):
 
 
 def test_gp_mace_branch_is_single_point_only(tmp_path, monkeypatch):
-    """With no GULP `input`, gp() features come from get_feature, not opt()."""
+    """With no GULP `input`, gp() features come from irff, not opt()."""
+    import gpevo.uspexkit.core as core
+
+    monkeypatch.chdir(tmp_path)
+    atoms = Atoms("H2", positions=[[0, 0, 0], [0, 0, 0.74]],
+                  cell=[8.0, 8.0, 8.0], pbc=True)
+    calls = {"get_feature": 0, "hbond": 0, "opt": 0, "run_gulp": 0,
+             "irff_feature": 0}
+
+    monkeypatch.setattr(core, "exists", lambda path: False)
+    monkeypatch.setattr(core, "read_gulp_structure",
+                        lambda path="optimized.structure": atoms)
+    monkeypatch.setattr(core, "get_feature",
+                        lambda a, n=1, lib="reaxff_nn": (
+                            calls.__setitem__("get_feature", calls["get_feature"] + 1)
+                            or np.arange(13, dtype=float)))
+    monkeypatch.setattr(core, "get_hbond_feature",
+                        lambda a, n=1, elements="": (
+                            calls.__setitem__("hbond", calls["hbond"] + 1)
+                            or np.arange(13, dtype=float)))
+    monkeypatch.setattr(core, "get_irff_feature",
+                        lambda a, **k: (
+                            calls.__setitem__("irff_feature",
+                                              calls["irff_feature"] + 1)
+                            or tuple(np.arange(13, dtype=float)
+                                     for _ in range(4))))
+    monkeypatch.setattr(core, "opt",
+                        lambda *a, **k: calls.__setitem__("opt", calls["opt"] + 1))
+    monkeypatch.setattr(core, "run_gulp",
+                        lambda *a, **k: calls.__setitem__(
+                            "run_gulp", calls["run_gulp"] + 1))
+
+    # gp() fails later on the missing ../data/feature_mlp.csv; we only care
+    # about which feature path it took before that point.
+    with pytest.raises(Exception):
+        core.gp(dat="data", n=1)
+
+    assert calls == {"get_feature": 0, "hbond": 0, "opt": 0,
+                     "run_gulp": 0, "irff_feature": 1}
+
+
+def test_gp_gulp_feature_code_is_single_point_only(tmp_path, monkeypatch):
+    """Explicit code=3 keeps the GULP single-point feature path."""
     import gpevo.uspexkit.core as core
 
     monkeypatch.chdir(tmp_path)
@@ -145,15 +189,38 @@ def test_gp_mace_branch_is_single_point_only(tmp_path, monkeypatch):
                         lambda *a, **k: calls.__setitem__(
                             "run_gulp", calls["run_gulp"] + 1))
 
-    # gp() fails later on the missing ../data/feature_mlp.csv; we only care
-    # about which feature path it took before that point.
+    with pytest.raises(Exception):
+        core.gp(dat="data", n=1, code=3)
+
+    assert calls == {"get_feature": 1, "hbond": 3, "opt": 0, "run_gulp": 0}
+
+
+def test_gp_irff_branch_reads_lammps_coo_and_gulp_cif(tmp_path, monkeypatch):
+    """With code=5, geometry is read from coo or gulp.cif, never re-relaxed."""
+    import gpevo.uspexkit.core as core
+
+    monkeypatch.chdir(tmp_path)
+    atoms = Atoms("H2", positions=[[0, 0, 0], [0, 0, 0.74]],
+                  cell=[8.0, 8.0, 8.0], pbc=True)
+    seen = {"irff_feature": 0, "atoms": None}
+    monkeypatch.setattr(core, "exists", lambda path: True)
+    monkeypatch.setattr(core, "read",
+                        lambda path, **k: (seen.__setitem__("atoms", path)
+                                           or atoms))
+    monkeypatch.setattr(core, "get_irff_feature",
+                        lambda a, **k: (seen.__setitem__(
+                            "irff_feature", seen["irff_feature"] + 1)
+                            or tuple(np.arange(13, dtype=float)
+                                     for _ in range(4))))
+    monkeypatch.setattr(core, "write_output", lambda e=None: None)
+    monkeypatch.setattr(core, "run_gulp",
+                        lambda *a, **k: pytest.fail("run_gulp called"))
+    monkeypatch.setattr(core, "get_lammps_energies",
+                        lambda *a, **k: pytest.fail("lammps called"))
+
     with pytest.raises(Exception):
         core.gp(dat="data", n=1)
-
-    assert calls["get_feature"] == 1
-    assert calls["hbond"] == 3
-    assert calls["opt"] == 0
-    assert calls["run_gulp"] == 0
+    assert seen == {"irff_feature": 1, "atoms": "coo"}
 
 
 def test_gp_lammps_backend_after_mace_reads_relaxed_geometry(tmp_path, monkeypatch):

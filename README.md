@@ -435,7 +435,7 @@ directory. The DFT energy/density of the input frame are kept as the labels in
 the default) or LAMMPS MTP (`--c mtp`):
 
 ```bash
-gpevo calcdata -t structures.traj --c mace --code gulp \
+gpevo calcdata -t structures.traj --c mace \
     --mace-eps 0.05 --mace-max-step 500
 ```
 
@@ -445,30 +445,34 @@ is located in this order: `--mace-model`, `./Specific/mace_pot.model`,
 `../Specific/mace_pot.model`, and the `Specific/mace_pot.model` shipped in the
 repo. `--mace-device` defaults to cuda when available, otherwise cpu.
 
-**The GULP feature path never re-relaxes the geometry:** with `--code gulp`
-(default) the feature is a single-point GULP `gradient` run (`get_feature()`) —
-no `opt()` call, no geometry optimisation — so the 10-D feature describes the
-MACE-relaxed geometry. This is also the convention the GP step uses after an
-`abinitioCode 5` relaxation. `--code lammps` is kept as an alternative, but
-note that its LAMMPS input runs a `minimize` before printing the energy
-components, so the MACE geometry is not preserved on that path. GULP feature
-extraction needs `reaxff_nn.lib` in the working directory (the three
-`reaxff_nn_{cho,chn,chc}.lib` hydrogen-bond libraries are regenerated at
-startup); LAMMPS needs `ffield`.
+**Feature extraction never re-relaxes the geometry:** with `--code irff`
+(default) the 10-D feature is a single-point in-process ReaxFF decomposition
+via `irff.irff.IRFF.feature_vector()` — no `opt()` call, no GULP/LAMMPS
+process, no generated `reaxff_nn_ch*.lib`. It shares `--irff-libfile` with
+`--c irff` (default `Specific/ffield.json`); the total energy is the plain sum
+of the 13 terms (**no zpe**), and the three hydrogen-bond features reproduce
+GULP's `generate_hbond_lib(hbond_energy=-10)` probe (only the target C-H-X
+`Dehb` = -10 kcal/mol, all other H-bond terms zeroed). `--code gulp` and
+`--code lammps` remain opt-in: GULP runs a single-point `gradient` and needs
+`reaxff_nn.lib` in the working directory (regenerating the three
+`reaxff_nn_{cho,chn,chc}.lib` libraries at startup); LAMMPS runs a `minimize`
+before printing energy components, so it does not preserve the MACE geometry,
+and needs `ffield`.
 
 MACE options: `--mace-optimizer`, `--mace-eps` (force threshold `fmax`),
 `--mace-max-step` (optimizer steps) and `--mace-max-move` (maximum atom step,
 ignored by FIRE). `--step` sets the relaxation steps for `--c nn` / `--c mtp`
 (and the LAMMPS feature `minimize` when `--code lammps`); MACE relaxation uses
-`--mace-max-step`. `--n` is the number of MPI ranks for the feature runs; `--f`
-selects the feature mode (1 = raw, 2 = energy terms averaged per molecule).
+`--mace-max-step`. `--n` is the number of MPI ranks for `--code gulp`/`lammps`
+feature runs (unused by irff features); `--f` selects the feature mode
+(1 = raw, 2 = energy terms averaged per molecule).
 
 `--c irff` relaxes with the I-ReaxFF native ASE calculator (`irff.irff.IRFF`)
 instead — ReaxFF-nn analytic forces/stress, no GULP binary and no external
 scheduler command:
 
 ```bash
-gpevo calcdata -t structures.traj --c irff --code gulp \
+gpevo calcdata -t structures.traj --c irff \
     --irff-eps 0.05 --irff-max-step 500
 ```
 
@@ -477,9 +481,10 @@ is located in this order: `--irff-libfile`, `./Specific/ffield.json`,
 `../Specific/ffield.json`, and the `Specific/ffield.json` shipped in the repo.
 `--irff-nn 0` selects plain ReaxFF instead of the ReaxFF-nn extension;
 `--irff-optimizer`, `--irff-eps`, `--irff-max-step`, `--irff-max-move` mirror the
-MACE options. Features are still single-point GULP as above. Requires the
-`irff` package (`pip install irff`); without it, only `--c irff` and
-`abinitioCode 1` fail, everything else is unaffected.
+MACE options. Both relaxation and features go through `irff` (default
+`--code irff`). Requires the `irff` package (`pip install irff`); without it,
+`--c irff` and the default feature path fail, and `--code gulp` can be used to
+fall back to GULP features.
 
 #### In-process relaxation in the main run (`abinitioCode 1` / `5`)
 
@@ -505,17 +510,20 @@ Optional INPUT knobs (all defaulted if omitted):
 
 The relaxation writes the same GULP-style `optimized.structure` + `output` as
 code 5 (MACE), so the existing `Read_GULP` path and the GP step work unchanged.
-After an in-process relaxation the 10-D ReaxFF feature is a **single-point**
-GULP calculation on the relaxed geometry; `gpFeatureCode` selects that backend
-(`3` = GULP default, `4` = LAMMPS), as for code 5. Notes:
+After relaxation (any abinitioCode), the 10-D ReaxFF feature is by default a
+**single-point** irff evaluation on the relaxed geometry (no zpe, GULP-style
+H-bond probes as above). INPUT `gpFeatureCode` selects the backend: `5`/`irff`
+(default), `3` = GULP, `4` = LAMMPS; `irffLibfile`/`irffNN` are forwarded to
+the feature calculation too. Notes:
 
 - Use `whichCluster 0` (nonparallel). Codes 1/5 emit no external scheduler
   command, but the in-process skip is only complete on this platform.
 - `OUTPUT.txt` labels code 1 as `ReaxFF-nn`. The label is cosmetic (14 chars
   to keep the K-resolution column aligned) and does not affect dispatch.
-- The `IRFF` energy includes an atomic-reference `zpe` offset, so absolute
-  energies differ from GULP ReaxFF. Ranking within one code is unaffected;
-  mixing codes 1/3/5 across generations inherits a constant offset.
+- The `IRFF` relaxation energy includes an atomic-reference `zpe` offset, so
+  absolute energies differ from GULP ReaxFF; the feature total explicitly
+  excludes `zpe`. Mixing codes 1/3/5 relaxation energies across generations
+  inherits a constant offset.
 - irff's ReaxFF-nn block covers C/H/O/N; for other species it silently falls
   back to plain ReaxFF (a warning is printed).
 

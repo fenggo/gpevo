@@ -165,24 +165,22 @@ def createORG_AbinitCode(inputFile):
     if raw is not None:
         ORG.irffNN = 1 if str(raw).strip().lower() in ("1", "true", "yes", "on") else 0
 
-    # Single knob for the code used to build the 10-D ReaxFF feature after a
-    # MACE (code 5) or ReaxFF-nn (code 1) relaxation: 3 = GULP (default,
-    # single-point only), 4 = LAMMPS.  For codes 3/4 the relaxation code
-    # itself still decides the feature backend, so this is a no-op there.
+    # Single knob for the code used to build the 10-D ReaxFF feature after
+    # relaxation: 5 = irff (default, single-point), 3 = GULP, 4 = LAMMPS.
     raw = p.scalar("gpFeatureCode")
     if raw is not None:
         token = str(raw).strip().lower()
-        alias = {"gulp": 3, "lammps": 4}
+        alias = {"irff": 5, "gulp": 3, "lammps": 4}
         try:
             value = alias.get(token, int(token))
         except ValueError:
             value = None
-        if value in (3, 4):
+        if value in (3, 4, 5):
             ORG.gpFeatureCode = value
         else:
             from gpevo.log_utils import console_print
-            console_print("  Warning: gpFeatureCode must be 3 (gulp) or 4 "
-                          f"(lammps), got {raw!r}; using 3")
+            console_print("  Warning: gpFeatureCode must be 5 (irff), "
+                          f"3 (gulp) or 4 (lammps), got {raw!r}; using 5")
 
     raw = p.scalar("whichCluster")
     if raw is not None:

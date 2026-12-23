@@ -67,8 +67,12 @@ def _build_parser():
                       help="L-BFGS learning rate (gpytorch)")
     p_gp.add_argument("--res-folder", dest="res_folder", default="",
                       help="run's results<N> directory for gpcsp.log")
-    p_gp.add_argument("--code", type=int, default=3,
-                      help="abinitioCode of this step: 3=GULP, 4=LAMMPS")
+    p_gp.add_argument("--code", default=5,
+                      help="feature engine: 5/irff (default), 3=gulp, 4=lammps")
+    p_gp.add_argument("--irff-libfile", default=None,
+                      help="ReaxFF potential for irff features (default: Specific/ffield.json)")
+    p_gp.add_argument("--irff-nn", type=int, choices=(0, 1), default=None,
+                      help="1=ReaxFF-nn (default), 0=plain ReaxFF")
     return parser
 
 
@@ -82,7 +86,7 @@ def main(argv=None):
        mode=args.mode, optype=args.optype,
        backend=args.backend, training_iter=args.training_iter,
        learning_rate=args.learning_rate, log_dir=args.res_folder or None,
-       code=args.code)
+       code=args.code, irffLibfile=args.irff_libfile, irffNN=args.irff_nn)
 
 
 if __name__ == "__main__":

@@ -204,6 +204,53 @@ def _is_number(text):
         return False
 
 
+def _normalize_feature_code(code):
+    """Map calcdata/gp/pred feature-code spellings to one of three engines."""
+    if code is None:
+        return 'irff'
+    token = str(code).strip().lower()
+    if token in ('irff', '5'):
+        return 'irff'
+    if token in ('gulp', '3'):
+        return 'gulp'
+    if token in ('lammps', '4'):
+        return 'lammps'
+    raise ValueError(f'unknown feature engine {code!r}; use irff, gulp or lammps')
+
+
+def get_irff_feature(atoms, libfile=None, nn=None):
+    """Single-point ReaxFF feature via irff, in ``get_reax_energy()`` order.
+
+    Returns ``(e, e_cho, e_chn, e_chc)``, each a 14-tuple; the three
+    hydrogen-bond probes reproduce GULP's ``generate_hbond_lib`` convention
+    without spawning GULP or writing any lib files.  No geometry relaxation.
+    """
+    from irff.irff import IRFF
+
+    path = resolve_irff_libfile(libfile)
+    use_nn = True if nn is None else bool(nn)
+    return IRFF(libfile=path, nn=use_nn, CalStress=False).feature_vector(atoms)
+
+
+def _feature_components(atoms, code, n=1, step=1000, lib='reaxff_nn',
+                        ffield='ffield', irffLibfile=None, irffNN=None):
+    """Compute ``(e, e_cho, e_chn, e_chc)`` with the requested engine."""
+    engine = _normalize_feature_code(code)
+    if engine == 'irff':
+        return get_irff_feature(atoms, libfile=irffLibfile, nn=irffNN)
+    if engine == 'lammps':
+        e     = get_lammps_feature(atoms, n=n, ffield=ffield, step=step)
+        e_cho = get_lammps_hbond_feature(n=n, target='cho', atoms=atoms, step=step)
+        e_chn = get_lammps_hbond_feature(n=n, target='chn', atoms=atoms, step=step)
+        e_chc = get_lammps_hbond_feature(n=n, target='chc', atoms=atoms, step=step)
+        return e, e_cho, e_chn, e_chc
+    e     = get_feature(atoms, n=n, lib=lib)
+    e_cho = get_hbond_feature(atoms, n=n, elements='H core C core O core')
+    e_chn = get_hbond_feature(atoms, n=n, elements='H core C core N core')
+    e_chc = get_hbond_feature(atoms, n=n, elements='H core C core C core')
+    return e, e_cho, e_chn, e_chc
+
+
 def get_feature(atoms,n=1,lib='reaxff_nn'):
     write_gulp_in(atoms,runword='gradient nosymmetry conv qite verb',lib=lib)
     if n==1:
@@ -364,9 +411,30 @@ def get_nmol(atoms):
 
 
 def gp(tolerance=0.005,step=1000,n=1,b=1.5,u=0.04,f=1,dat='data',dft=0,den=1.82,pop=100,ref='results1',id_=None,k=1,mode='ei',optype=11,
-       backend="gpytorch",training_iter=200,learning_rate=0.1,log_dir=None,code=3):
-    ''' Gaussian Process '''
-    if int(code) == 4:
+       backend="gpytorch",training_iter=200,learning_rate=0.1,log_dir=None,
+       code='irff', irffLibfile=None, irffNN=None):
+    ''' Gaussian Process; ``code`` selects the feature engine (irff/gulp/lammps) '''
+    if _normalize_feature_code(code) == 'irff':
+        # Geometry comes from whichever relaxation ran; the feature itself is
+        # always a single-point irff evaluation, never a re-relaxation.
+        if exists('input'):
+            # Both GULP (code 3) and LAMMPS (code 4) write `input`; LAMMPS
+            # additionally writes `coo`, GULP writes `gulp.cif`.
+            if exists('coo'):
+                atoms = read('coo', format='lammps-data', atom_style='charge')
+            else:
+                with warnings.catch_warnings():
+                    warnings.filterwarnings(
+                        "ignore",
+                        message="crystal system .* is not interpreted for space group",
+                        category=UserWarning)
+                    atoms = read('gulp.cif')
+        else:
+            atoms = read_gulp_structure('optimized.structure')
+        e, e_cho, e_chn, e_chc = get_irff_feature(
+            atoms, libfile=irffLibfile, nn=irffNN)
+        write_output(e=e[0])
+    elif _normalize_feature_code(code) == 'lammps':
         if exists('input'):
             # LAMMPS relaxation: `input` is already the LAMMPS input
             # (copied from lammps.in_<step>), with `coo` holding the geometry.
@@ -745,7 +813,7 @@ def irff_opt(atoms, libfile=None, nn=None, optimizer="bfgs", eps=0.05,
     return atoms
 
 
-def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
+def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='irff',
              maceModel=None, maceDevice=None, maceOptimizer="bfgs",
              maceEps=0.05, maceMaxMove=0.1,
              irffLibfile=None, irffNN=None, irffOptimizer="bfgs",
@@ -754,14 +822,16 @@ def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
         ReaxFF), 'mtp' (LAMMPS MTP), 'mace' (MACE ASE optimizer) or 'irff'
         (ReaxFF-nn via the irff ASE calculator)
         f: feature 模式 (1=原始总能量; 2=能量项按分子数平均, 密度除外)
-        code: 特征引擎, 'gulp'(默认) 或 'lammps'.  Both compute features as a
-        single point; the geometry is never re-relaxed here.'''
+        code: 特征引擎, 'irff'(默认), 'gulp' 或 'lammps'.  All compute features
+        as a single point; the geometry is never re-relaxed here.'''
     # generate_hbond_lib() 在 dst 已存在时直接复用，不会检查它是否与当前
     # reaxff_nn.lib / ffield 一致。calcdata 是全量重算，先删掉这三个派生的
-    # 氢键 lib，强制按当前力场重新生成，避免用到陈旧参数。
-    for lib in ('reaxff_nn_cho.lib', 'reaxff_nn_chn.lib', 'reaxff_nn_chc.lib'):
-        if exists(lib):
-            os.remove(lib)
+    # 氢键 lib，强制按当前力场重新生成，避免用到陈旧参数。irff 引擎不生成
+    # 这些文件，不需要删除。
+    if _normalize_feature_code(code) != 'irff':
+        for lib in ('reaxff_nn_cho.lib', 'reaxff_nn_chn.lib', 'reaxff_nn_chc.lib'):
+            if exists(lib):
+                os.remove(lib)
 
     images      = Trajectory(traj)
     traj_       = TrajectoryWriter('structures_mlp.traj',mode='w')
@@ -791,16 +861,9 @@ def calcdata(traj='structures.traj',n=8,c='nn',step=1000,f=1,code='gulp',
                             backend=irffBackend)
         else:
            raise RuntimeError("Caluclator not supported!") 
-        if code == 'lammps':
-            e     = get_lammps_feature(atoms,n=n,step=step)
-            e_cho = get_lammps_hbond_feature(n=n,target='cho',atoms=atoms,step=step)
-            e_chn = get_lammps_hbond_feature(n=n,target='chn',atoms=atoms,step=step)
-            e_chc = get_lammps_hbond_feature(n=n,target='chc',atoms=atoms,step=step)
-        else:
-            e     = get_feature(atoms,n=n,lib='reaxff_nn')
-            e_cho = get_hbond_feature(atoms,n=n,elements='H core C core O core')
-            e_chn = get_hbond_feature(atoms,n=n,elements='H core C core N core')
-            e_chc = get_hbond_feature(atoms,n=n,elements='H core C core C core')
+        e, e_cho, e_chn, e_chc = _feature_components(
+            atoms, code, n=n, step=step, irffLibfile=irffLibfile,
+            irffNN=irffNN)
 
         sc = get_nmol(atoms) if f==2 else 1.0
 
@@ -1186,7 +1249,7 @@ def load_gaussian_process(X, y, y_eng, backend="gpytorch",
 def pred(t="Individuals.traj", g=None, gen=None, f=1, den=1.88, ids=None,x=-1,
          c='nn',step=300, ncpu=8, dat="data", tolerance=0.001, features=None,
          backend="gpytorch",training_iter=200,learning_rate=0.1,log_dir=None,
-         code='gulp'):
+         code='irff', irffLibfile=None, irffNN=None):
     """
     Predict density and energy using Gaussian Process.
 
@@ -1202,10 +1265,11 @@ def pred(t="Individuals.traj", g=None, gen=None, f=1, den=1.88, ids=None,x=-1,
         ncpu: number of CPUs
         dat: data directory name
         tolerance: structure matching tolerance
-        code: feature engine, 'gulp' (default) or 'lammps'
+        code: feature engine, 'irff' (default), 'gulp' or 'lammps'
+        irffLibfile, irffNN: potential for the irff feature engine
         features: optional ``{crystal id: 10-D feature}`` already computed for
             these very structures (the GP step of this generation).  A crystal
-            found here skips the ReaxFF re-optimisation and its four GULP runs;
+            found here skips the ReaxFF re-optimisation and its four feature runs;
             the geometry is the relaxed one the trajectory holds either way.
     """
     if g is not None:
@@ -1292,16 +1356,9 @@ def pred(t="Individuals.traj", g=None, gen=None, f=1, den=1.88, ids=None,x=-1,
 
             volume  = atoms_mlp.get_volume()
             density = masses / volume / 0.602214129
-            if code == 'lammps':
-                e     = get_lammps_feature(atoms_mlp,n=ncpu,step=step)
-                e_cho = get_lammps_hbond_feature(n=ncpu,target='cho',atoms=atoms_mlp,step=step)
-                e_chn = get_lammps_hbond_feature(n=ncpu,target='chn',atoms=atoms_mlp,step=step)
-                e_chc = get_lammps_hbond_feature(n=ncpu,target='chc',atoms=atoms_mlp,step=step)
-            else:
-                e       = get_feature(atoms_mlp,n=ncpu,lib='reaxff_nn')
-                e_cho   = get_hbond_feature(atoms_mlp,n=ncpu,elements='H core C core O core')
-                e_chn   = get_hbond_feature(atoms_mlp,n=ncpu,elements='H core C core N core')
-                e_chc   = get_hbond_feature(atoms_mlp,n=ncpu,elements='H core C core C core')
+            e, e_cho, e_chn, e_chc = _feature_components(
+                atoms_mlp, code, n=ncpu, step=step,
+                irffLibfile=irffLibfile, irffNN=irffNN)
 
             # if f == 1:
             if f==1:

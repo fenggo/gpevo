@@ -49,15 +49,22 @@ def _code_exec_line(ORG, code, step):
         # The GP step is vendored: no external ``uspexkit`` package is needed
         # on the compute node.  Keep the same arguments, plus the training
         # backend options from INPUT.txt.
-        return (f"python -m gpevo.uspexkit.cli gp --n={_ncpu(ORG)} "
-                f"--data={ORG.gpData} --den={ORG.gpDen} --u={ORG.gpU} "
-                f"--f={gp_feature(ORG)} "
-                f"--k={ORG.gpK} --mode={ORG.gpMode} --optype={ORG.optType} "
-                f"--backend={getattr(ORG, 'gpBackend', 'gpytorch')} "
-                f"--iter={getattr(ORG, 'gpTrainingIter', 200)} "
-                f"--lr={getattr(ORG, 'gpLr', 0.1)} "
-                f"--res-folder={getattr(ORG, 'resFolder', '') or ''} "
-                f"--code={gp_feature_code(ORG)}")
+        cmd = (f"python -m gpevo.uspexkit.cli gp --n={_ncpu(ORG)} "
+               f"--data={ORG.gpData} --den={ORG.gpDen} --u={ORG.gpU} "
+               f"--f={gp_feature(ORG)} "
+               f"--k={ORG.gpK} --mode={ORG.gpMode} --optype={ORG.optType} "
+               f"--backend={getattr(ORG, 'gpBackend', 'gpytorch')} "
+               f"--iter={getattr(ORG, 'gpTrainingIter', 200)} "
+               f"--lr={getattr(ORG, 'gpLr', 0.1)} "
+               f"--res-folder={getattr(ORG, 'resFolder', '') or ''} "
+               f"--code={gp_feature_code(ORG)}")
+        libfile = getattr(ORG, 'irffLibfile', None)
+        if libfile:
+            cmd += f" --irff-libfile={libfile}"
+        irff_nn = getattr(ORG, 'irffNN', None)
+        if irff_nn is not None and str(irff_nn).strip() != '':
+            cmd += f" --irff-nn={1 if str(irff_nn).strip().lower() in ('1', 'true', 'yes', 'on') else 0}"
+        return cmd
     # codes 1 (ReaxFF-nn) and 5 (MACE) relax in-process on nonparallel
     # platforms; never emit a scheduler command for them.
     if code in (1, 5):

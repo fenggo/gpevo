@@ -157,9 +157,9 @@ def _build_parser():
                               help="relaxation calculator: nn, mtp, mace, irff")
     parser_cdata.add_argument("--f", type=int, default=1,
                               help="feature mode (1=raw; 2=energy averaged per molecule)")
-    parser_cdata.add_argument("--code", type=str, default="gulp",
-                              choices=("gulp", "lammps"),
-                              help="feature engine: gulp (default) or lammps; "
+    parser_cdata.add_argument("--code", type=str, default="irff",
+                              choices=("irff", "gulp", "lammps"),
+                              help="feature engine: irff (default), gulp or lammps; "
                                    "features are always single-point")
     parser_cdata.add_argument("--mace-model", default=None,
                               help="MACE potential (default: Specific/mace_pot.model)")

@@ -12,9 +12,9 @@ of a shell command.  Two call sites are covered:
   ``Individuals.traj`` for every structure it writes to gatheredPOSCARS.
 
 Both are configured from INPUT.txt: ``1 : gp`` (switch), ``data : <dir>`` and
-``den : <density>``.  After a MACE relaxation (abinitioCode 5), the 10-D
-ReaxFF feature is built by GULP (single point, no re-relaxation) by default;
-``4 : gpFeatureCode`` switches it to LAMMPS.
+``den : <density>``.  The 10-D ReaxFF feature is built by irff (single point,
+no re-relaxation) by default; ``3 : gpFeatureCode`` switches it to GULP and
+``4 : gpFeatureCode`` to LAMMPS.
 
 gp() reads and writes relative paths (``gulp.cif``, ``output``, ``geometry``,
 ``gp.csv``, ``../<dat>/feature_mlp.csv``), so it must run with the CalcFold
@@ -296,27 +296,21 @@ def gp_feature(ORG):
 
 
 def gp_feature_code(ORG):
-    """abinitioCode used by the GP step to compute the 10-D ReaxFF feature.
+    """Feature engine code used by the GP step for the 10-D ReaxFF feature.
 
-    codes 1 (ReaxFF-nn) and 5 (MACE) relax in-process but the ReaxFF energy
-    decomposition that makes up the feature only exists for GULP (3) /
-    LAMMPS (4).  INPUT ``gpFeatureCode`` picks the backend (3 = GULP by
-    default, 4 = LAMMPS); the GULP path is a single-point calculation on the
-    relaxed geometry, with no further geometry optimisation.  Codes 3/4 keep
-    their own backend.
+    5 = irff (default), 3 = GULP, 4 = LAMMPS.  INPUT ``gpFeatureCode`` picks
+    the backend; all paths are single-point calculations on the relaxed
+    geometry, with no further geometry optimisation.
     """
-    codes = getattr(ORG, "abinitioCode", None) or [3]
-    last = int(codes[-1])
-    if last not in (1, 5):
-        return last
-    token = getattr(ORG, "gpFeatureCode", 3)
+    token = getattr(ORG, "gpFeatureCode", 5)
     if isinstance(token, str):
-        token = {"gulp": 3, "lammps": 4}.get(token.strip().lower(), token)
+        token = {"irff": 5, "gulp": 3, "lammps": 4}.get(
+            token.strip().lower(), token)
     try:
         value = int(token)
     except (TypeError, ValueError):
-        value = 3
-    return value if value in (3, 4) else 3
+        value = 5
+    return value if value in (3, 4, 5) else 5
 
 
 def run_gp(ORG, cwd=None, id_=None):
@@ -335,6 +329,8 @@ def run_gp(ORG, cwd=None, id_=None):
         "training_iter": int(_opt(ORG, "gpTrainingIter", 200)),
         "learning_rate": float(_opt(ORG, "gpLr", 0.1)),
         "log_dir": getattr(ORG, "resFolder", None) or None,
+        "irffLibfile": getattr(ORG, "irffLibfile", None),
+        "irffNN": getattr(ORG, "irffNN", None),
     }
     if id_ is not None:
         kwargs["id_"] = int(id_)
@@ -1777,12 +1773,12 @@ def _gp_active_learning(ORG, POP, fitness):
                         training_iter=int(params["training_iter"]),
                         learning_rate=float(params["learning_rate"]),
                         log_dir=res_folder,
-                        # The GP step's code is the last abinitioCode entry
-                        # (createORG appends a copy for it).  Use the same
-                        # feature engine here for the post-DFT re-prediction.
-                        code=('lammps' if int(
-                            (getattr(ORG, "abinitioCode", None) or [3])[-1]
-                        ) == 4 else 'gulp'))
+                        # Use the same feature engine as the GP step for the
+                        # post-DFT re-prediction.
+                        irffLibfile=getattr(ORG, "irffLibfile", None),
+                        irffNN=getattr(ORG, "irffNN", None),
+                        code={3: 'gulp', 4: 'lammps', 5: 'irff'}[
+                            gp_feature_code(ORG)])
     if not ok or not isinstance(results, dict) or not results:
         console_print("  Warning: uspexkit.pred returned no predictions, "
                       "fitness left unchanged")

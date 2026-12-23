@@ -1,8 +1,9 @@
-"""``calcdata --c mace`` relaxes with MACE and extracts features with GULP.
+"""``calcdata --c mace`` relaxes with MACE and extracts features with irff.
 
 MACE itself is heavy, so the dispatch tests stub the calculator; one resolver
 test checks that the potential shipped in Specific/ is found.  Feature
-extraction is always single-point (no second geometry optimisation).
+extraction is always single-point (no second geometry optimisation); GULP and
+LAMMPS remain opt-in via ``--code``.
 """
 from __future__ import annotations
 
@@ -42,12 +43,13 @@ def test_resolve_mace_model_prefers_explicit(tmp_path):
     assert resolve_mace_model(str(model)) == str(model.resolve())
 
 
-def test_calcdata_mace_uses_gulp_single_point_features(tmp_path, monkeypatch):
+def test_calcdata_mace_uses_irff_single_point_features(tmp_path, monkeypatch):
     import gpevo.uspexkit.core as core
 
     monkeypatch.chdir(tmp_path)
     _write_traj(tmp_path / "structures.traj")
-    calls = {"mace": 0, "opt": 0, "get_feature": 0, "hbond": 0}
+    calls = {"mace": 0, "opt": 0, "get_feature": 0, "hbond": 0,
+             "irff_feature": 0}
     opts = {}
 
     def fake_mace(atoms, **kwargs):
@@ -59,7 +61,7 @@ def test_calcdata_mace_uses_gulp_single_point_features(tmp_path, monkeypatch):
         calls["opt"] += 1
         return atoms
 
-    def fake_feature(atoms, **kwargs):
+    def fake_gulp(atoms, **kwargs):
         calls["get_feature"] += 1
         return np.arange(13, dtype=float)
 
@@ -67,16 +69,22 @@ def test_calcdata_mace_uses_gulp_single_point_features(tmp_path, monkeypatch):
         calls["hbond"] += 1
         return np.arange(13, dtype=float)
 
+    def fake_irff(atoms, **kwargs):
+        calls["irff_feature"] += 1
+        return tuple(np.arange(13, dtype=float) for _ in range(4))
+
     monkeypatch.setattr(core, "mace_opt", fake_mace)
     monkeypatch.setattr(core, "opt", fake_opt)
-    monkeypatch.setattr(core, "get_feature", fake_feature)
+    monkeypatch.setattr(core, "get_feature", fake_gulp)
     monkeypatch.setattr(core, "get_hbond_feature", fake_hbond)
+    monkeypatch.setattr(core, "get_irff_feature", fake_irff)
     monkeypatch.setattr(core, "get_nmol", lambda atoms: 1)
 
     core.calcdata(traj="structures.traj", n=1, c="mace",
                   maceEps=0.07, step=7)
 
-    assert calls == {"mace": 1, "opt": 0, "get_feature": 1, "hbond": 3}
+    assert calls == {"mace": 1, "opt": 0, "get_feature": 0, "hbond": 0,
+                     "irff_feature": 1}
     assert opts["eps"] == 0.07
     assert opts["max_step"] == 7
     # one header + one data row, and the trajectory got the relaxed geometry
@@ -103,10 +111,9 @@ def test_calcdata_nn_still_relaxes_with_reaxff(tmp_path, monkeypatch):
         return kwargs["atoms"]
 
     monkeypatch.setattr(core, "opt", fake_reaxff_opt)
-    monkeypatch.setattr(core, "get_feature",
-                        lambda a, **k: np.arange(13, dtype=float))
-    monkeypatch.setattr(core, "get_hbond_feature",
-                        lambda a, **k: np.arange(13, dtype=float))
+    monkeypatch.setattr(core, "get_irff_feature",
+                        lambda a, **k: tuple(np.arange(13, dtype=float)
+                                            for _ in range(4)))
     monkeypatch.setattr(core, "get_nmol", lambda atoms: 1)
 
     core.calcdata(traj="structures.traj", n=1, c="nn")
@@ -123,6 +130,7 @@ def test_cli_calcdata_exposes_mace_options():
     ])
     assert args.c == "mace"
     assert args.code == "gulp"
+    assert _build_parser().parse_args(["calcdata"]).code == "irff"
     assert args.mace_model == "/tmp/m.model"
     assert args.mace_eps == 0.02
     assert args.step == 5
@@ -148,4 +156,4 @@ def test_cli_calcdata_dispatch_passes_mace_options(monkeypatch):
     cli.main(["calcdata", "--c=mace", "--mace-eps=0.03"])
     assert captured["c"] == "mace"
     assert captured["maceEps"] == 0.03
-    assert captured["code"] == "gulp"
+    assert captured["code"] == "irff"
