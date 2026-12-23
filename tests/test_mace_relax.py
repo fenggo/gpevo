@@ -386,7 +386,7 @@ def test_run_mace_relax_reuses_calculator_and_cleans_up(tmp_path, monkeypatch):
         def run(self, fmax=None, steps=None):
             seen["run"] = (fmax, steps)
 
-    monkeypatch.setattr(ase.filters, "FrechetCellFilter", FakeFilter)
+    monkeypatch.setattr(ase.filters, "ExpCellFilter", FakeFilter)
     monkeypatch.setattr(ase.optimize, "BFGS", FakeOpt)
 
     assert module.run_mace_relax(0) == pytest.approx(-123.456)

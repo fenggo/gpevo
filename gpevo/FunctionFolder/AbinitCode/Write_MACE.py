@@ -152,14 +152,12 @@ def run_mace_relax(ind_no):
     calc.reset()                # drop the previous structure's cached results
     atoms.calc = calc
 
-    from ase.filters import FrechetCellFilter
+    from ase.filters import ExpCellFilter
     from ase.optimize import BFGS, FIRE, LBFGS
     from ase.units import GPa
 
     opt_cls = {"bfgs": BFGS, "lbfgs": LBFGS, "fire": FIRE}[optimizer]
-    # ExpCellFilter's log-strain cell forces are poorly conditioned and can
-    # blow the cell up on the first BFGS step (see core.mace_opt).
-    ucf = FrechetCellFilter(atoms, scalar_pressure=pressure * GPa)
+    ucf = ExpCellFilter(atoms, scalar_pressure=pressure * GPa)
     # No trajectory: ASE attaches a bound-method observer to the optimizer,
     # which keeps atoms (and the shared calculator) alive in a GC cycle.
     kwargs = {"logfile": "aserelax.log"}
