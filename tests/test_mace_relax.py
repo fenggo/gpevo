@@ -344,6 +344,42 @@ def test_mace_calculator_is_cached_per_model_and_device(tmp_path, monkeypatch):
     assert len(built) == 3
 
 
+def test_check_relaxation_rejects_diverged_results():
+    import gpevo.FunctionFolder.AbinitCode.Write_MACE as module
+    from ase import Atoms as _Atoms
+
+    atoms = _Atoms("H2", positions=[[0, 0, 0], [0, 0, 0.74]],
+                   cell=[8.0] * 3, pbc=True)
+    calc = _ConstCalc()
+    calc.results = {"energy": -30.0, "forces": np.zeros((2, 3)),
+                    "stress": np.zeros(6)}
+    atoms.calc = calc
+    module._check_relaxation(atoms)          # physical values pass
+
+    for energy, forces in ((float("nan"), np.zeros((2, 3))),
+                           (-1.0e12, np.zeros((2, 3))),
+                           (-30.0, np.full((2, 3), 1.0e9))):
+        calc.results = {"energy": energy, "forces": forces,
+                        "stress": np.zeros(6)}
+        with pytest.raises(module._RelaxationDiverged):
+            module._check_relaxation(atoms)
+
+
+def test_guard_escalates_complex_cell_logm():
+    import gpevo.FunctionFolder.AbinitCode.Write_MACE as module
+
+    class FakeOpt:
+        def attach(self, function, interval=1):
+            pass
+
+    with pytest.raises(module._RelaxationDiverged):
+        with module.guard_mace_relaxation(FakeOpt(), None):
+            import warnings
+            warnings.warn(
+                "Casting complex values to real discards the imaginary part",
+                module._COMPLEX_WARNING)
+
+
 def test_release_memory_only_empties_cuda_cache_for_cuda(monkeypatch):
     import torch
     import gpevo.FunctionFolder.AbinitCode.Write_MACE as module
@@ -397,6 +433,9 @@ def test_run_mace_relax_reuses_calculator_and_cleans_up(tmp_path, monkeypatch):
             seen["init"] = kwargs
             self.atoms = atoms
 
+        def attach(self, function, interval=1):
+            pass
+
         def run(self, fmax=None, steps=None):
             seen["run"] = (fmax, steps)
 
@@ -415,3 +454,55 @@ def test_run_mace_relax_reuses_calculator_and_cleans_up(tmp_path, monkeypatch):
     assert seen["pressure"] == pytest.approx(1.0 * GPa)
     assert seen["run"] == (0.07, 7)
     assert seen["init"]["maxstep"] == pytest.approx(0.2)
+
+
+def test_run_mace_relax_divergence_discards_stale_outputs(tmp_path, monkeypatch):
+    """A diverged relaxation must not let Reading() reuse the previous geometry."""
+    import ase.filters
+    import ase.optimize
+    import gpevo.FunctionFolder.AbinitCode.Write_MACE as module
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "optimized.structure").write_text("dump\n")
+    (tmp_path / "output").write_text(" Total lattice energy : -18709.0 eV\n")
+
+    scaled = np.array([[0.1, 0.1, 0.1], [0.2, 0.2, 0.2]])
+    monkeypatch.setitem(G, "ORG_STRUC", struct(
+        homePath=str(tmp_path), atomType=[6], abinitioCode=[5],
+        maceDevice="cpu"))
+    monkeypatch.setitem(G, "POP_STRUC", struct(POPULATION=[struct(
+        numIons=[2], LATTICE=np.eye(3) * 10.0, COORDINATES=scaled)]))
+    monkeypatch.setattr(module, "resolve_mace_model",
+                        lambda ORG: "mace_pot.model")
+
+    calc = _ConstCalc()
+    released = []
+    monkeypatch.setattr(module, "_mace_calculator",
+                        lambda path, device: calc)
+    monkeypatch.setattr(module, "_release_memory",
+                        lambda device=None: released.append(device))
+
+    class FakeFilter:
+        def __init__(self, atoms, scalar_pressure=None):
+            self.atoms = atoms
+
+    class FakeOpt:
+        def __init__(self, atoms, **kwargs):
+            self.atoms = atoms
+
+        def attach(self, function, interval=1):
+            self.guard = function
+
+        def run(self, fmax=None, steps=None):
+            calc.results = {"energy": 1.0e12,
+                            "forces": np.full((2, 3), 1.0e9),
+                            "stress": np.zeros(6)}
+            self.guard()      # ASE observer fires after a step
+
+    monkeypatch.setattr(ase.filters, "ExpCellFilter", FakeFilter)
+    monkeypatch.setattr(ase.optimize, "BFGS", FakeOpt)
+
+    assert module.run_mace_relax(0) is None
+    assert not (tmp_path / "optimized.structure").exists()
+    assert not (tmp_path / "output").exists()
+    assert released == ["cpu"]

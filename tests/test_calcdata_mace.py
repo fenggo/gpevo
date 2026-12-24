@@ -120,6 +120,47 @@ def test_calcdata_nn_still_relaxes_with_reaxff(tmp_path, monkeypatch):
     assert calls == {"mace": 0, "opt": 1}
 
 
+def test_mace_opt_divergence_fails_fast(tmp_path, monkeypatch):
+    """calcdata must stop with a clear error instead of hanging on a bad cell."""
+    import ase.filters
+    import ase.optimize
+    import gpevo.uspexkit.core as core
+    import gpevo.FunctionFolder.AbinitCode.Write_MACE as wm
+    from test_mace_relax import _ConstCalc
+
+    monkeypatch.chdir(tmp_path)
+    calc = _ConstCalc()
+    monkeypatch.setattr(core, "resolve_mace_model",
+                        lambda model=None: "mace_pot.model")
+    monkeypatch.setattr(wm, "_mace_calculator", lambda path, device: calc)
+    monkeypatch.setattr(wm, "_release_memory", lambda device=None: None)
+
+    class FakeFilter:
+        def __init__(self, atoms, scalar_pressure=None):
+            self.atoms = atoms
+
+    class FakeOpt:
+        def __init__(self, atoms, **kwargs):
+            self.atoms = atoms
+
+        def attach(self, function, interval=1):
+            self.guard = function
+
+        def run(self, fmax=None, steps=None):
+            calc.results = {"energy": -1.0e15,
+                            "forces": np.full((2, 3), 1.0e12),
+                            "stress": np.zeros(6)}
+            self.guard()
+
+    monkeypatch.setattr(ase.filters, "ExpCellFilter", FakeFilter)
+    monkeypatch.setattr(ase.optimize, "BFGS", FakeOpt)
+
+    atoms = Atoms("H2", positions=[[0, 0, 0], [0, 0, 0.74]],
+                  cell=[8.0] * 3, pbc=True)
+    with pytest.raises(RuntimeError, match="MACE relaxation diverged"):
+        core.mace_opt(atoms, device="cpu")
+
+
 def test_calcdata_mace_uses_input_code5_options(tmp_path, monkeypatch):
     """calcdata --c mace relaxes with the search's INPUT.txt code-5 knobs."""
     import gpevo.uspexkit.core as core
@@ -259,6 +300,9 @@ def test_mace_opt_reuses_shared_calculator_and_cleans_up(tmp_path, monkeypatch):
     class FakeOpt:
         def __init__(self, atoms, **kwargs):
             self.atoms = atoms
+
+        def attach(self, function, interval=1):
+            pass
 
         def run(self, fmax=None, steps=None):
             seen["run"] = (fmax, steps)

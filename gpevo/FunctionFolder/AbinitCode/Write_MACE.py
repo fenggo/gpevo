@@ -14,6 +14,8 @@ from __future__ import annotations
 import gc
 import os
 import shutil
+import warnings
+from contextlib import contextmanager
 
 import numpy as np
 
@@ -153,6 +155,52 @@ def _release_memory(device=None):
         torch.cuda.empty_cache()
 
 
+_COMPLEX_WARNING = getattr(np, "exceptions", np).ComplexWarning
+# A physical MACE energy is a few hundred eV/atom at most; anything beyond
+# these bounds means the cell/positions have exploded and BFGS must stop
+# before the neighbour list on the pathological cell becomes unusable.
+_MAX_ENERGY_PER_ATOM = 1000.0   # eV/atom
+_MAX_FORCE = 1.0e6              # eV/A
+
+
+class _RelaxationDiverged(Exception):
+    """MACE relaxation reached a nonphysical state; abort this structure."""
+
+
+def _check_relaxation(atoms):
+    """Inspect the calculator's cached results, never triggering a MACE call."""
+    results = getattr(atoms.calc, "results", {})
+    energy = float(results.get("energy", float("nan")))
+    forces = np.asarray(results.get("forces", []), dtype=float)
+    max_force = float(np.max(np.abs(forces))) if forces.size else 0.0
+    if (not np.isfinite(energy) or not np.all(np.isfinite(forces))
+            or abs(energy) > _MAX_ENERGY_PER_ATOM * len(atoms)
+            or max_force > _MAX_FORCE):
+        raise _RelaxationDiverged(
+            f"energy={energy:.3e} eV, max|F|={max_force:.3e} eV/A")
+
+
+@contextmanager
+def guard_mace_relaxation(opt, atoms):
+    """Attach a per-step divergence check and fail on complex cell logm.
+
+    ExpCellFilter.get_forces casts a complex ``logm(deform_grad)`` into a real
+    matrix (ase/filters.py:839-841), which produces garbage cell forces once
+    the cell is strongly sheared.  Escalating that specific warning to an error
+    aborts before the geometry explodes.
+    """
+    opt.attach(lambda: _check_relaxation(atoms), interval=1)
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "error",
+            message="Casting complex values to real discards the imaginary part",
+            category=_COMPLEX_WARNING)
+        try:
+            yield
+        except _COMPLEX_WARNING as exc:
+            raise _RelaxationDiverged(str(exc)) from exc
+
+
 def run_mace_relax(ind_no):
     """Relax individual *ind_no* in-process with MACE; write GULP-style output."""
     ORG = G["ORG_STRUC"]
@@ -191,10 +239,23 @@ def run_mace_relax(ind_no):
     if opt_cls.__name__ != "FIRE":
         kwargs["maxstep"] = max_move
     opt = opt_cls(ucf, **kwargs)
+    energy = None
     try:
-        opt.run(fmax=eps, steps=max_step)
+        with guard_mace_relaxation(opt, atoms):
+            opt.run(fmax=eps, steps=max_step)
         energy = float(atoms.get_potential_energy())
         _write_gulp_like(atoms, energy)
+    except _RelaxationDiverged as exc:
+        console_print(f"  Warning: MACE relaxation diverged ({exc}); "
+                      "discarding structure")
+        # Remove stale results from the previous structure: Read_GULP(0) must
+        # fail so Reading() marks this individual as an error instead of
+        # reusing that geometry.
+        for path in ("optimized.structure", "output"):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
     finally:
         atoms.calc = None
         calc.reset()

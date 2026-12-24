@@ -778,7 +778,8 @@ def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
     from ase.optimize import BFGS, FIRE, LBFGS
     from ase.units import GPa
     from gpevo.FunctionFolder.AbinitCode.Write_MACE import (
-        _mace_calculator, _release_memory, _OPTIMIZERS)
+        _mace_calculator, _release_memory, _OPTIMIZERS,
+        guard_mace_relaxation, _RelaxationDiverged)
 
     model_path = resolve_mace_model(model)
     if device is None:
@@ -801,7 +802,11 @@ def mace_opt(atoms, model=None, device=None, optimizer="bfgs", eps=0.05,
         kwargs["maxstep"] = float(max_move)
     opt = opt_cls(ucf, **kwargs)
     try:
-        opt.run(fmax=float(eps), steps=int(max_step))
+        with guard_mace_relaxation(opt, atoms):
+            opt.run(fmax=float(eps), steps=int(max_step))
+    except _RelaxationDiverged as exc:
+        raise RuntimeError(f"MACE relaxation diverged ({exc}); "
+                           "check the cell geometry of this frame") from exc
     finally:
         atoms.calc = None
         calc.reset()
