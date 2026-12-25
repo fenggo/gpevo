@@ -1485,7 +1485,8 @@ def pred(t="Individuals.traj", g=None, gen=None, f=1, den=1.88, ids=None,x=-1,
 # ──────────────────────────────────────────────
 
 def calc(t="Individuals.traj", den=1.88, ids=None, step=500,
-         ncpu=8, dat="data", tolerance=0.01, gen=None):
+         ncpu=8, dat="data", tolerance=0.01, gen=None,
+         code='irff', irffLibfile=None, irffNN=None):
     """
     High-throughput DFT calculation with structure matching.
 
@@ -1498,6 +1499,8 @@ def calc(t="Individuals.traj", den=1.88, ids=None, step=500,
         dat: data directory name
         tolerance: structure matching tolerance
         gen: generation number (None = latest generation)
+        code: feature engine (irff/gulp/lammps); must match gp()/pred()
+        irffLibfile, irffNN: ReaxFF potential and nn flag for the irff engine
     """
     images = Trajectory(t)
     if not ids:
@@ -1527,10 +1530,12 @@ def calc(t="Individuals.traj", den=1.88, ids=None, step=500,
             mkdir(str(s))
 
         chdir(data_dir)
-        atoms_mlp, e, density = get_gulp_energy(atoms, ncpu=ncpu)
-        e_cho = get_hbond_feature(atoms_mlp,n=ncpu,elements='H core C core O core')
-        e_chn = get_hbond_feature(atoms_mlp,n=ncpu,elements='H core C core N core')
-        e_chc = get_hbond_feature(atoms_mlp,n=ncpu,elements='H core C core C core')
+        atoms_mlp, _, density = get_gulp_energy(atoms, ncpu=ncpu)
+        # The feature engine must match the one gp()/pred() query with;
+        # otherwise every appended DFT label lands in a different feature space.
+        e, e_cho, e_chn, e_chc = _feature_components(
+            atoms_mlp, code, n=ncpu, step=step,
+            irffLibfile=irffLibfile, irffNN=irffNN)
 
         feature = np.array([e[0], e[1], e[5], e[8], e[10], e_cho[11], e_chn[11], e_chc[11],e[12], density])
 

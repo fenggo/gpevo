@@ -1709,7 +1709,13 @@ def _gp_active_learning(ORG, POP, fitness):
     console_print(f"  Running: uspexkit.calc(ids='{crystal_ids}')")
     ok, _unused = _call("calc", cwd=res_folder, t="Individuals.traj", den=params["den"],
                         ids=crystal_ids, step=500, ncpu=int(params["ncpu"]),
-                        dat=params["dat"], tolerance=0.01)
+                        dat=params["dat"], tolerance=0.01,
+                        # Append DFT labels with the same feature engine as the
+                        # GP step and pred(), or the database drifts apart.
+                        code={3: 'gulp', 4: 'lammps', 5: 'irff'}[
+                            gp_feature_code(ORG)],
+                        irffLibfile=getattr(ORG, "irffLibfile", None),
+                        irffNN=getattr(ORG, "irffNN", None))
     if not ok:
         console_print("  Warning: uspexkit.calc failed: the reference calculation "
                       "needs `siesta` on PATH and <homePath>/Specific/*.psf")

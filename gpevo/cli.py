@@ -141,6 +141,13 @@ def _build_parser():
                              help="structure matching tolerance")
     parser_calc.add_argument("--gen", type=int, default=None,
                              help="generation number")
+    parser_calc.add_argument("--code", type=str, default="irff",
+                             choices=("irff", "gulp", "lammps"),
+                             help="feature engine: must match gp()/pred()")
+    parser_calc.add_argument("--irff-libfile", default=None,
+                             help="ReaxFF potential for the irff feature engine")
+    parser_calc.add_argument("--irff-nn", type=int, choices=(0, 1), default=None,
+                             help="1=ReaxFF-nn (default), 0=plain ReaxFF")
 
     parser_cdata = subparsers.add_parser(
         "calcdata",
@@ -442,7 +449,8 @@ def main(argv=None):
         from gpevo.uspexkit.core import calc
         calc(t=args.t, den=args.den, ids=args.ids, step=args.step,
              ncpu=args.ncpu, dat=args.data, tolerance=args.tolerance,
-             gen=args.gen)
+             gen=args.gen, code=args.code, irffLibfile=args.irff_libfile,
+             irffNN=args.irff_nn)
         return
     if args.command == "calcdata":
         from gpevo.uspexkit.core import calcdata
