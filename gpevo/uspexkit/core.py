@@ -1677,7 +1677,17 @@ def _parse_range(range_str):
     return [int(i) for i in range_str.replace(",", " ").split()]
 
 
-def pack(output="POSCARS", traj=None, range_=None):
+def _crystal_density(atoms):
+    """Crystal mass density in g/cm^3 (amu/A^3 / 0.602214129)."""
+    if atoms.cell.rank != 3:
+        return float("-inf")
+    volume = atoms.get_volume()
+    if volume <= 0:
+        return float("-inf")
+    return float(np.sum(atoms.get_masses()) / volume / 0.602214129)
+
+
+def pack(output="POSCARS", traj=None, range_=None, min_density=None):
     """
     Pack structures into a single USPEX-format gatheredPOSCARS file.
 
@@ -1692,6 +1702,8 @@ def pack(output="POSCARS", traj=None, range_=None):
         traj: ASE trajectory file name; None keeps the POSCAR.* behaviour.
         range_: frame range for trajectory mode — an index (``5``), a comma
             list (``0,2,4``) or a slice (``0:10`` / ``0:10:2``).
+        min_density: if set, only pack crystals with density >= this value
+            in g/cm^3.
     """
     if traj is not None:
         if range_ is None:
@@ -1700,7 +1712,10 @@ def pack(output="POSCARS", traj=None, range_=None):
         images = Trajectory(traj)
         with open(output, "a") as fposcars:
             for idx in indices:
-                _write_poscar_block(fposcars, images[idx], str(idx + 1))
+                atoms = images[idx]
+                if min_density is not None and _crystal_density(atoms) < min_density:
+                    continue
+                _write_poscar_block(fposcars, atoms, str(idx + 1))
         return
 
     cdir = getcwd()
@@ -1713,6 +1728,8 @@ def pack(output="POSCARS", traj=None, range_=None):
                 continue
             i_ = p_[1]
             atoms = read(p)
+            if min_density is not None and _crystal_density(atoms) < min_density:
+                continue
             _write_poscar_block(fposcars, atoms, i_)
 
 # ──────────────────────────────────────────────

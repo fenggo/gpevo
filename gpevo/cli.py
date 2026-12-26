@@ -314,6 +314,10 @@ def _build_parser():
     parser_pack.add_argument("--traj", default=None, help="trajectory file")
     parser_pack.add_argument("--range", dest="range_", metavar="RANGE",
                              default=None, help="index range, e.g. 1-10")
+    parser_pack.add_argument("--min-density", type=float, default=None,
+                             metavar="G_CM3",
+                             help="only pack crystals with density >= this "
+                                  "value in g/cm^3")
     parser_sample = subparsers.add_parser(
         "sample",
         help="sample structures by index into samples.traj",
@@ -505,7 +509,8 @@ def main(argv=None):
         return
     if args.command == "pack":
         from gpevo.uspexkit.core import pack
-        pack(output=args.output, traj=args.traj, range_=args.range_)
+        pack(output=args.output, traj=args.traj, range_=args.range_,
+             min_density=args.min_density)
         return
     if args.command == "sample":
         from gpevo.uspexkit.core import sample
