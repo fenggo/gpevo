@@ -1501,6 +1501,11 @@ def calc(t="Individuals.traj", den=1.88, ids=None, step=500,
         gen: generation number (None = latest generation)
         code: feature engine (irff/gulp/lammps); must match gp()/pred()
         irffLibfile, irffNN: ReaxFF potential and nn flag for the irff engine
+
+    The trajectory frames are used as-is: the search already relaxed them
+    (e.g. abinitioCode 5 = MACE), and the training database was built from
+    the same kind of geometry.  Only a single-point feature evaluation runs
+    here, so the query feature and feature_mlp.csv stay in one feature space.
     """
     images = Trajectory(t)
     if not ids:
@@ -1530,7 +1535,10 @@ def calc(t="Individuals.traj", den=1.88, ids=None, step=500,
             mkdir(str(s))
 
         chdir(data_dir)
-        atoms_mlp, _, density = get_gulp_energy(atoms, ncpu=ncpu)
+        # No re-relaxation: `atoms` is the search's relaxed geometry, the same
+        # geometry the database's MLP features were computed from.
+        atoms_mlp = atoms
+        density = np.sum(atoms_mlp.get_masses()) / atoms_mlp.get_volume() / 0.602214129
         # The feature engine must match the one gp()/pred() query with;
         # otherwise every appended DFT label lands in a different feature space.
         e, e_cho, e_chn, e_chc = _feature_components(
